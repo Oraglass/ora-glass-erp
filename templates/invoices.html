@@ -143,6 +143,11 @@ h2,h3{color:#333}
 <select id="pay-customer" required aria-label="Customer"></select>
 <input type="date" id="pay-date" required aria-label="Payment date">
 <input type="number" id="pay-amount" min="0.01" step="0.01" placeholder="Amount" required aria-label="Amount">
+<p class="note" id="selected-open" hidden>
+  <span id="selected-open-total"></span>
+  <button type="button" class="btn secondary" id="use-selected-amount">Use this amount</button>
+  <button type="button" class="btn secondary" id="copy-selected-amount">Copy</button>
+</p>
 <select id="pay-currency" aria-label="Currency"><option value="usd">USD</option><option value="cad">CAD</option></select>
 <select id="pay-method" aria-label="Method">
 <option value="cheque">Cheque</option>
@@ -495,6 +500,7 @@ let pickedIds = [];
 let allocIds = [];
 let openInvoices = [];
 let allocInvoices = [];
+let amountEdited = false;
 function moneyRound(value) {
   const number = Number(value);
   if (!Number.isFinite(number)) return 0;
@@ -513,6 +519,42 @@ function spread(amount, rows) {
 function invoiceLabel(row) {
   const doc = row.qbo_doc_number ? 'QuickBooks ' + row.qbo_doc_number : '';
   return row.number + (doc ? ' (' + doc + ')' : '');
+}
+function chosenInvoices(invoices, ids) {
+  return ids.map(id => invoices.find(row => String(row.id) === String(id))).filter(Boolean);
+}
+function openBalanceTotal(rows) {
+  return moneyRound(rows.reduce((sum, row) => sum + moneyRound(row.balance), 0));
+}
+function selectedSummary(invoices, ids, currency) {
+  const chosen = chosenInvoices(invoices, ids);
+  const total = openBalanceTotal(chosen);
+  const noun = chosen.length === 1 ? 'invoice' : 'invoices';
+  return {
+    chosen: chosen,
+    total: total,
+    line: chosen.length ? ('Selected: ' + chosen.length + ' ' + noun + ', total open balance ' + money(currency, total)) : ''
+  };
+}
+function selectedCopyText(summary, currency) {
+  const lines = [money(currency, summary.total).replace(/&amp;/g, '&')];
+  summary.chosen.forEach(row => {
+    lines.push(invoiceLabel(row) + '  ' + money(row.currency || currency, row.balance).replace(/&amp;/g, '&'));
+  });
+  return lines.join('\n');
+}
+function syncSelectedAmount() {
+  const box = document.getElementById('selected-open');
+  const line = document.getElementById('selected-open-total');
+  const amount = document.getElementById('pay-amount');
+  const currency = document.getElementById('pay-currency');
+  if (!box || !line || !amount || !currency) return null;
+  const summary = selectedSummary(openInvoices, pickedIds, currency.value);
+  const show = summary.chosen.length > 0;
+  box.hidden = !show;
+  line.textContent = summary.line;
+  if (!amountEdited) amount.value = show ? summary.total.toFixed(2) : '';
+  return summary;
 }
 function previewText(amount, invoices, ids, currency) {
   const chosen = ids.map(id => invoices.find(row => String(row.id) === String(id))).filter(Boolean);
@@ -539,6 +581,7 @@ function renderPickers() {
   const currency = document.getElementById('pay-currency');
   const amount = document.getElementById('pay-amount');
   if (openBox) openBox.innerHTML = pickerTable(openInvoices, pickedIds, 'record');
+  syncSelectedAmount();
   if (preview && currency && amount) preview.textContent = previewText(amount.value, openInvoices, pickedIds, currency.value);
   const allocBox = document.getElementById('alloc-invoice-list');
   const allocPreview = document.getElementById('alloc-preview');
@@ -826,7 +869,40 @@ if (payCurrency) payCurrency.addEventListener('change', () => {
   loadCredit();
 });
 const payAmount = document.getElementById('pay-amount');
-if (payAmount) payAmount.addEventListener('input', renderPickers);
+if (payAmount) payAmount.addEventListener('input', () => {
+  amountEdited = true;
+  renderPickers();
+});
+const useSelected = document.getElementById('use-selected-amount');
+if (useSelected) useSelected.addEventListener('click', () => {
+  const amount = document.getElementById('pay-amount');
+  const currency = document.getElementById('pay-currency');
+  if (!amount || !currency) return;
+  const summary = selectedSummary(openInvoices, pickedIds, currency.value);
+  if (!summary.chosen.length) return;
+  amountEdited = true;
+  amount.value = summary.total.toFixed(2);
+  renderPickers();
+});
+const copySelected = document.getElementById('copy-selected-amount');
+if (copySelected) copySelected.addEventListener('click', async () => {
+  const currency = document.getElementById('pay-currency');
+  if (!currency) return;
+  const summary = selectedSummary(openInvoices, pickedIds, currency.value);
+  if (!summary.chosen.length) return;
+  const text = selectedCopyText(summary, currency.value);
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (error) {
+    const area = document.createElement('textarea');
+    area.value = text;
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+  }
+  copySelected.textContent = 'Copied';
+});
 document.getElementById('payment-screen').addEventListener('change', event => {
   const box = event.target.closest('[data-pick]');
   if (!box) return;
