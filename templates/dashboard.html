@@ -93,9 +93,10 @@
         </div>
         {% endif %}
         {% if is_admin %}
-        <form class="import-notice" id="stale-packed-setting">
+        <form class="import-notice" id="stale-packed-setting" method="post" action="{{ url_for('save_stale_packed_days') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <label>Remind when packed longer than
-                <input id="stale-packed-days" name="days" type="number" min="1" max="3650" value="{{ stale_packed_days }}">
+                <input id="stale-packed-days" name="days" type="number" min="1" max="365" step="1" required value="{{ stale_packed_days }}">
                 days
             </label>
             <button type="submit">Save</button>
@@ -245,24 +246,6 @@
         window.location.reload();
       });
     });
-    const setting = document.getElementById('stale-packed-setting');
-    if (setting) {
-      setting.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const days = document.getElementById('stale-packed-days').value;
-        const res = await fetch('/api/settings/stale-packed-days', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({days: days})
-        });
-        const payload = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          alert(payload.error || 'Could not save the reminder');
-          return;
-        }
-        window.location.reload();
-      });
-    }
     </script>
 </body>
 </html>
