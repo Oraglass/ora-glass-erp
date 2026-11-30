@@ -2832,7 +2832,9 @@ def rack_pickup():
     for number, photo_id in pending:
         if number not in moved:
             rack_book.discard_damage_photo(number, photo_id)
-    if not result['moved']:
+    if not result['moved'] and not result.get('already'):
+        return json_error('None of those racks are at this customer.', 400)
+    if not result['moved'] and result.get('skipped'):
         return json_error('None of those racks are at this customer.', 400)
     return jsonify(result)
 

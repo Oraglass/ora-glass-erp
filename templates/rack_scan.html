@@ -13,8 +13,8 @@ h2{color:#333;font-size:28px;margin:8px 0}
 .card{background:#fff;border-radius:12px;padding:16px;margin-top:12px}
 label{display:block;font-size:16px;color:#333;margin-top:12px}
 input,select{display:block;width:100%;margin-top:6px;font-size:22px;padding:14px;border:1px solid #ccc;border-radius:12px}
-.keep{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:16px;color:#333}
-.keep input{display:inline-block;width:22px;height:22px;margin:0;padding:0}
+.keep{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:16px;color:#333;min-height:48px}
+.keep input{display:inline-block;width:28px;height:28px;margin:0;padding:0}
 .damage-box{margin:8px 0 14px;padding:12px;background:#fff7ed;border-radius:12px}
 .damage-box input[type=file]{font-size:16px;padding:10px}
 .previews{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
@@ -22,13 +22,26 @@ input,select{display:block;width:100%;margin-top:6px;font-size:22px;padding:14px
 .previews img{width:96px;height:96px;object-fit:cover;border-radius:8px;display:block}
 .previews button{margin-top:4px;width:100%;font-size:14px;padding:6px;border:1px solid #ccc;border-radius:8px;background:#fff}
 #scan-input{font-size:32px;padding:18px}
-.btn{display:block;width:100%;background:#C41E3A;color:#fff;border:0;border-radius:12px;font-size:22px;font-weight:700;padding:18px 16px;margin-top:12px;cursor:pointer}
+.btn{display:block;width:100%;background:#C41E3A;color:#fff;border:0;border-radius:12px;font-size:22px;font-weight:700;padding:18px 16px;margin-top:12px;cursor:pointer;min-height:64px}
 .btn.secondary{background:#fff;color:#333;border:1px solid #ccc}
+.btn:disabled{opacity:.6}
+.photo-btn{text-align:center}
+.photo-btn input{display:none}
 .row{display:flex;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid #eee;font-size:20px}
 .ok{color:#166534}
 .caution{color:#854d0e;background:#fef9c3;border-radius:8px;padding:8px 10px}
 .warn{color:#9f1239}
+#message.error{color:#9f1239;font-weight:700;font-size:20px}
+#message.success{color:#166534;font-weight:700;font-size:20px}
 #reader{margin-top:12px}
+#scan-stage{position:relative;width:100%;background:#111;border-radius:12px;overflow:hidden;min-height:260px}
+#scan-video{display:block;width:100%;height:auto;background:#111}
+#scan-overlay{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+.scan-status{position:absolute;left:12px;top:12px;margin:0;color:#fff;background:rgba(0,0,0,.6);padding:10px 14px;border-radius:10px;font-size:18px;font-weight:700}
+.chip{position:absolute;z-index:2;min-height:64px;min-width:180px;max-width:calc(100% - 16px);padding:16px 18px;border:0;border-radius:16px;font-size:22px;font-weight:700;color:#fff;text-align:left;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+.chip.ok{background:#166534}
+.chip.caution{background:#a16207}
+.chip.warn{background:#9f1239}
 </style>
 </head>
 <body>
@@ -36,7 +49,7 @@ input,select{display:block;width:100%;margin-top:6px;font-size:22px;padding:14px
 {% include 'partials/header.html' %}
 <div class="container">
 <h2>Pick up racks</h2>
-<p class="note">Point the phone camera at the QR code. The rack is added as soon as the code is read. Type it if the camera is not available.</p>
+<p class="note">Point the phone at the QR code. When the number is in focus, tap Record. Turn on Keep scanning to add each code as soon as it is read. Type the number if the camera cannot see it.</p>
 <div class="card">
 {% if not driver %}
 <label>Customer
@@ -47,18 +60,28 @@ input,select{display:block;width:100%;margin-top:6px;font-size:22px;padding:14px
 <input id="plate" aria-label="Truck plate" placeholder="Optional" autocomplete="off">
 </label>
 <button type="button" class="btn" id="camera">Start camera</button>
+<label class="btn secondary photo-btn">Take photo
+<input type="file" id="photo-input" accept="image/*" capture="environment" aria-label="Take photo of rack code">
+</label>
 <label class="keep"><input type="checkbox" id="keep-scanning"> Keep scanning</label>
-<div id="reader" hidden></div>
+<div id="reader" hidden>
+<div id="scan-stage">
+<video id="scan-video" playsinline muted autoplay></video>
+<canvas id="scan-overlay"></canvas>
+<p id="scan-status" class="scan-status">Scanning…</p>
+<button type="button" id="scan-chip" class="chip" hidden>Rack</button>
+</div>
+</div>
 <label>Rack number
 <input id="scan-input" autofocus autocomplete="off" inputmode="numeric" aria-label="Rack number" enterkeyhint="done">
 </label>
 <button type="button" class="btn secondary" id="add-rack">Add</button>
 </div>
 <div class="card" id="list"><p class="note">No racks scanned yet.</p></div>
+<p class="note" id="message" role="status"></p>
 <button type="button" class="btn" id="confirm">Confirm pickup</button>
-<p class="note" id="message"></p>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="{{ url_for('static', filename='jsQR.js') }}"></script>
 <script>
 function esc(value) {
   return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -67,12 +90,20 @@ const DRIVER = {{ driver|tojson }};
 const scans = [];
 const input = document.getElementById('scan-input');
 const list = document.getElementById('list');
-let camera = null;
+const cameraButton = document.getElementById('camera');
+const video = document.getElementById('scan-video');
+const overlay = document.getElementById('scan-overlay');
+const chip = document.getElementById('scan-chip');
+const reader = document.getElementById('reader');
+let stream = null;
 let audioCtx = null;
-let scanLock = false;
-let lastCameraCode = '';
-let lastCameraAt = 0;
-let resumeTimer = null;
+let scanTimer = null;
+let detector = null;
+let locked = null;
+let stableText = '';
+let stableHits = 0;
+let missed = 0;
+const work = document.createElement('canvas');
 
 function unlockBeep() {
   const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -111,8 +142,30 @@ function buzz() {
     if (navigator.vibrate) navigator.vibrate(150);
   } catch (error) {}
 }
+function showMessage(text, isError) {
+  const message = document.getElementById('message');
+  message.textContent = text || '';
+  message.className = 'note' + (text ? (isError ? ' error' : ' success') : '');
+  if (text) message.scrollIntoView({block: 'nearest'});
+}
 function accepted(row) {
   return row.result === 'ok' || row.result === 'needs_delivery';
+}
+function rackKey(value) {
+  const text = String(value == null ? '' : value).trim();
+  if (!text) return '';
+  if (/^\d+$/.test(text)) return text.replace(/^0+/, '') || '0';
+  return text.toLowerCase();
+}
+function priorScan(raw) {
+  const key = rackKey(raw);
+  if (!key) return null;
+  return scans.find(row => row.rack && rackKey(row.rack) === key) || null;
+}
+function toneFor(result) {
+  if (result === 'ok') return 'ok';
+  if (result === 'needs_delivery') return 'caution';
+  return 'warn';
 }
 function render() {
   if (!scans.length) { list.innerHTML = '<p class="note">No racks scanned yet.</p>'; return; }
@@ -152,7 +205,7 @@ function render() {
   list.innerHTML = html;
 }
 function scanByRack(number) {
-  return scans.find(row => accepted(row) && row.rack === number);
+  return scans.find(row => accepted(row) && rackKey(row.rack) === rackKey(number));
 }
 list.addEventListener('change', event => {
   const box = event.target.closest('[data-damaged]');
@@ -200,89 +253,289 @@ function chosenCustomer() {
 }
 async function addScan(raw, options) {
   const text = String(raw || '');
-  if (!text.trim()) return;
-  const res = await fetch('/api/racks/check', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({
-      text: text,
-      customer_id: DRIVER ? '' : chosenCustomer(),
-      already: scans.filter(accepted).map(row => row.rack),
-      scan_method: (options && options.method) || 'typed'
-    })
-  });
-  const body = await res.json().catch(() => ({result: 'unknown', message: 'Could not check that rack', raw: text, rack: text.trim()}));
+  const key = rackKey(text);
+  if (!key) return null;
+  const prior = priorScan(text);
+  if (prior) {
+    showMessage(prior.rack + ' already added', true);
+    beep(false);
+    if (!(options && options.keepValue)) input.value = '';
+    return prior;
+  }
+  let body;
+  try {
+    const res = await fetch('/api/racks/check', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        text: text,
+        customer_id: DRIVER ? '' : chosenCustomer(),
+        already: scans.filter(accepted).map(row => row.rack),
+        scan_method: (options && options.method) || 'typed'
+      })
+    });
+    body = await res.json().catch(() => ({result: 'unknown', message: 'Could not check that rack', raw: text, rack: key}));
+  } catch (error) {
+    body = {result: 'unknown', message: 'Could not check that rack', raw: text, rack: key};
+  }
   body.scan_method = (options && options.method) || 'typed';
+  if (body.result === 'already' || priorScan(body.rack || text)) {
+    const number = body.rack || key;
+    showMessage(number + ' already added', true);
+    beep(false);
+    if (!(options && options.keepValue)) input.value = '';
+    return body;
+  }
   scans.push(body);
   beep(accepted(body));
+  if (accepted(body)) buzz();
   render();
-  if (options && options.keepValue) input.value = text.trim();
-  else input.value = '';
-  input.focus();
+  if (!(options && options.keepValue)) input.value = '';
+  if (!options || !options.fromCamera) input.focus();
+  if (!accepted(body)) showMessage(body.message || 'That rack was not added.', true);
+  return body;
 }
-function qrbox(viewWidth, viewHeight) {
-  const edge = Math.max(50, Math.floor(Math.min(viewWidth, viewHeight) * 0.7));
-  return {width: edge, height: edge};
+function hideChip() {
+  chip.hidden = true;
+  chip.textContent = '';
+  const ctx = overlay.getContext('2d');
+  ctx.clearRect(0, 0, overlay.width, overlay.height);
 }
-async function stopCamera() {
-  if (resumeTimer) { clearTimeout(resumeTimer); resumeTimer = null; }
-  const box = document.getElementById('reader');
-  const current = camera;
-  camera = null;
-  if (current) {
-    try { await current.stop(); } catch (error) {}
-    try { current.clear(); } catch (error) {}
+function pointsOf(location) {
+  if (!location) return [];
+  if (location.cornerPoints && location.cornerPoints.length) return location.cornerPoints;
+  if (location.topLeftCorner) {
+    return [location.topLeftCorner, location.topRightCorner, location.bottomRightCorner, location.bottomLeftCorner];
   }
-  box.hidden = true;
-  document.getElementById('camera').textContent = 'Start camera';
-  input.focus();
+  if (location.width != null && location.x != null) {
+    return [
+      {x: location.x, y: location.y},
+      {x: location.x + location.width, y: location.y},
+      {x: location.x + location.width, y: location.y + location.height},
+      {x: location.x, y: location.y + location.height}
+    ];
+  }
+  return [];
 }
-async function onCameraCode(text) {
-  const code = String(text || '').trim();
-  if (!code || scanLock) return;
-  const now = Date.now();
-  if (code === lastCameraCode && now - lastCameraAt < 2000) return;
-  scanLock = true;
-  lastCameraCode = code;
-  lastCameraAt = now;
-  input.value = code;
-  buzz();
+function showLock(found, verdict) {
+  const number = (verdict && verdict.rack) || found.text;
+  const result = verdict ? verdict.result : 'unknown';
+  const prior = priorScan(number);
+  locked = {text: found.text, number: number, result: result, verdict: verdict};
+  const stage = document.getElementById('scan-stage');
+  overlay.width = stage.clientWidth;
+  overlay.height = video.clientHeight || stage.clientHeight;
+  const ctx = overlay.getContext('2d');
+  ctx.clearRect(0, 0, overlay.width, overlay.height);
+  const points = pointsOf(found.location);
+  const sx = overlay.width / found.width;
+  const sy = overlay.height / found.height;
+  let left = 12;
+  let top = 56;
+  if (points.length) {
+    ctx.strokeStyle = result === 'ok' ? '#86efac' : (result === 'needs_delivery' ? '#fde047' : '#fca5a5');
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    points.forEach((point, index) => {
+      const x = point.x * sx;
+      const y = point.y * sy;
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+    ctx.stroke();
+    left = Math.max(8, Math.min.apply(null, points.map(point => point.x * sx)));
+    top = Math.max(8, Math.min.apply(null, points.map(point => point.y * sy)) - 76);
+  }
+  chip.hidden = false;
+  chip.className = 'chip ' + toneFor(prior ? 'already' : result);
+  chip.style.left = Math.min(left, Math.max(8, overlay.width - 200)) + 'px';
+  chip.style.top = top + 'px';
+  if (prior || result === 'already') chip.textContent = (prior ? prior.rack : number) + ' already added';
+  else if (result === 'ok' || result === 'needs_delivery') chip.textContent = 'Rack ' + number + '  Add';
+  else chip.textContent = number + '  ' + ((verdict && verdict.message) || 'Cannot add');
+  cameraButton.textContent = 'Record ' + number;
+}
+async function classify(text) {
+  try {
+    const res = await fetch('/api/racks/check', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        text: text,
+        customer_id: DRIVER ? '' : chosenCustomer(),
+        already: scans.filter(accepted).map(row => row.rack),
+        scan_method: 'camera'
+      })
+    });
+    if (!res.ok) return {result: 'unknown', message: 'Could not check that rack', rack: rackKey(text)};
+    return await res.json();
+  } catch (error) {
+    return {result: 'unknown', message: 'Could not check that rack', rack: rackKey(text)};
+  }
+}
+async function decodeCanvas(canvas) {
+  const width = canvas.width;
+  const height = canvas.height;
+  if (!width || !height) return null;
+  if (window.BarcodeDetector) {
+    try {
+      if (!detector) detector = new BarcodeDetector({formats: ['qr_code']});
+      const codes = await detector.detect(canvas);
+      if (codes && codes.length && codes[0].rawValue) {
+        return {text: String(codes[0].rawValue), location: codes[0].boundingBox || codes[0].cornerPoints, width: width, height: height};
+      }
+    } catch (error) {}
+  }
+  if (window.jsQR) {
+    const image = canvas.getContext('2d', {willReadFrequently: true}).getImageData(0, 0, width, height);
+    const code = jsQR(image.data, width, height, {inversionAttempts: 'attemptBoth'});
+    if (code && code.data) return {text: String(code.data), location: code.location, width: width, height: height};
+  }
+  return null;
+}
+async function decodeVideoFrame() {
+  if (!video.videoWidth) return null;
+  const scale = Math.min(1, 1280 / video.videoWidth);
+  work.width = Math.max(1, Math.round(video.videoWidth * scale));
+  work.height = Math.max(1, Math.round(video.videoHeight * scale));
+  const ctx = work.getContext('2d', {willReadFrequently: true});
+  ctx.drawImage(video, 0, 0, work.width, work.height);
+  return decodeCanvas(work);
+}
+function clearLock() {
+  locked = null;
+  stableText = '';
+  stableHits = 0;
+  hideChip();
+  if (stream) cameraButton.textContent = 'Stop camera';
+}
+async function onDetected(found) {
+  const text = String(found.text || '').trim();
+  if (!text) return;
+  if (text === stableText) stableHits += 1;
+  else { stableText = text; stableHits = 1; }
+  if (stableHits < 2) return;
+  missed = 0;
   const keep = document.getElementById('keep-scanning').checked;
-  if (keep && camera) {
-    try { await camera.pause(true); } catch (error) {}
-  } else {
-    await stopCamera();
-  }
-  await addScan(code, {keepValue: true, method: 'camera'});
-  if (keep && camera) {
-    resumeTimer = setTimeout(function() {
-      scanLock = false;
-      if (!camera) return;
-      const resumed = camera.resume();
-      if (resumed && resumed.catch) resumed.catch(function() {});
-    }, 1000);
-  } else {
-    scanLock = false;
-  }
-}
-async function startCamera() {
-  const box = document.getElementById('reader');
-  if (!window.Html5Qrcode) {
-    document.getElementById('message').textContent = 'The camera scanner did not load.';
+  if (keep) {
+    if (!priorScan(text)) await addScan(text, {method: 'camera', keepValue: true, fromCamera: true});
     return;
   }
-  box.hidden = false;
-  const formats = window.Html5QrcodeSupportedFormats;
-  const options = {experimentalFeatures: {useBarCodeDetectorIfSupported: false}, verbose: false};
-  if (formats && formats.QR_CODE != null) options.formatsToSupport = [formats.QR_CODE];
-  camera = new Html5Qrcode('reader', options);
-  await camera.start(
-    {facingMode: 'environment'},
-    {fps: 10, qrbox: qrbox, experimentalFeatures: {useBarCodeDetectorIfSupported: false}},
-    onCameraCode,
-    function() {}
-  );
-  document.getElementById('camera').textContent = 'Stop camera';
+  if (locked && locked.text === text) {
+    showLock(found, locked.verdict);
+    return;
+  }
+  const verdict = await classify(text);
+  showLock(found, verdict);
 }
+async function scanTick() {
+  if (!stream) return;
+  try {
+    const found = await decodeVideoFrame();
+    if (found && found.text) {
+      await onDetected(found);
+    } else {
+      missed += 1;
+      if (missed > 3) clearLock();
+    }
+  } catch (error) {}
+  if (stream) scanTimer = setTimeout(scanTick, 140);
+}
+async function stopCamera() {
+  if (scanTimer) { clearTimeout(scanTimer); scanTimer = null; }
+  clearLock();
+  const current = stream;
+  stream = null;
+  if (current) current.getTracks().forEach(track => track.stop());
+  video.srcObject = null;
+  reader.hidden = true;
+  cameraButton.textContent = 'Start camera';
+  input.focus();
+}
+async function startCamera() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showMessage('This phone has no camera the page can use. Take a photo or type the rack number.', true);
+    return;
+  }
+  const media = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: {
+      facingMode: {ideal: 'environment'},
+      width: {ideal: 1280},
+      height: {ideal: 720}
+    }
+  });
+  stream = media;
+  const track = media.getVideoTracks()[0];
+  if (track && track.getCapabilities && track.applyConstraints) {
+    const caps = track.getCapabilities();
+    if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) {
+      try { await track.applyConstraints({advanced: [{focusMode: 'continuous'}]}); } catch (error) {}
+    }
+  }
+  video.playsInline = true;
+  video.muted = true;
+  video.autoplay = true;
+  video.srcObject = media;
+  reader.hidden = false;
+  await video.play();
+  cameraButton.textContent = 'Stop camera';
+  document.getElementById('scan-status').textContent = 'Scanning…';
+  scanTick();
+}
+async function recordLocked() {
+  if (!locked) return;
+  const keep = document.getElementById('keep-scanning').checked;
+  const text = locked.text;
+  clearLock();
+  await addScan(text, {method: 'camera', keepValue: true, fromCamera: true});
+  if (keep && stream) cameraButton.textContent = 'Stop camera';
+  else await stopCamera();
+}
+chip.addEventListener('click', () => { unlockBeep(); recordLocked(); });
+cameraButton.addEventListener('click', async () => {
+  unlockBeep();
+  if (stream && locked) {
+    await recordLocked();
+    return;
+  }
+  if (stream) {
+    await stopCamera();
+    return;
+  }
+  try {
+    await startCamera();
+  } catch (error) {
+    showMessage('The camera could not start. Take a photo or type the rack number.', true);
+    await stopCamera();
+  }
+});
+document.getElementById('photo-input').addEventListener('change', async event => {
+  const file = event.target.files && event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  unlockBeep();
+  const img = new Image();
+  const url = URL.createObjectURL(file);
+  try {
+    img.src = url;
+    await img.decode();
+    const limit = 1600;
+    const scale = Math.min(1, limit / Math.max(img.width, img.height));
+    work.width = Math.max(1, Math.round(img.width * scale));
+    work.height = Math.max(1, Math.round(img.height * scale));
+    work.getContext('2d').drawImage(img, 0, 0, work.width, work.height);
+    const found = await decodeCanvas(work);
+    if (!found || !found.text) {
+      showMessage('No rack code in that photo. Move closer and try again.', true);
+      return;
+    }
+    await addScan(found.text, {method: 'camera'});
+  } catch (error) {
+    showMessage('That photo could not be read. Type the rack number.', true);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
 let typedAt = 0;
 input.addEventListener('keydown', event => {
   if (!input.value) typedAt = Date.now();
@@ -299,49 +552,70 @@ document.getElementById('add-rack').addEventListener('click', () => {
   unlockBeep();
   addScan(input.value, {method: 'typed'});
 });
-document.getElementById('camera').addEventListener('click', async () => {
-  unlockBeep();
-  if (camera) {
-    scanLock = false;
-    await stopCamera();
-    return;
-  }
-  try {
-    await startCamera();
-  } catch (error) {
-    document.getElementById('message').textContent = 'The camera could not start. Type the rack number instead.';
-    await stopCamera();
-  }
-});
+let submitting = false;
 document.getElementById('confirm').addEventListener('click', async () => {
-  const ready = scans.filter(accepted);
-  const form = new FormData();
-  form.append('customer_id', DRIVER ? '' : chosenCustomer());
-  form.append('truck_plate', document.getElementById('plate').value);
-  form.append('racks', JSON.stringify(ready.map(row => row.rack)));
-  form.append('methods', JSON.stringify(ready.reduce((map, row) => {
-    map[row.rack] = row.scan_method || 'typed';
-    return map;
-  }, {})));
-  const damaged = ready.filter(row => row.damaged);
-  form.append('damaged', JSON.stringify(damaged.map(row => row.rack)));
-  form.append('notes', JSON.stringify(damaged.reduce((map, row) => {
-    map[row.rack] = row.note || '';
-    return map;
-  }, {})));
-  damaged.forEach(row => {
-    (row.files || []).forEach(item => {
-      form.append('photos-' + row.rack, item.file, item.file.name || 'damage.jpg');
+  if (submitting) return;
+  const button = document.getElementById('confirm');
+  submitting = true;
+  button.disabled = true;
+  try {
+    const typed = input.value.trim();
+    if (typed) {
+      const added = await addScan(typed, {method: 'typed'});
+      if (added && !accepted(added) && added.result !== 'already') {
+        showMessage(added.message || 'That rack was not added.', true);
+        return;
+      }
+    }
+    const ready = [];
+    const seen = new Set();
+    scans.filter(accepted).forEach(row => {
+      const key = rackKey(row.rack);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      ready.push(row);
     });
-  });
-  const res = await fetch('/api/racks/pickup', {method: 'POST', body: form});
-  const body = await res.json().catch(() => ({}));
-  const message = document.getElementById('message');
-  if (!res.ok) { message.textContent = body.error || 'The pickup was not saved'; return; }
-  message.textContent = 'Picked up ' + (body.moved || []).join(', ');
-  scans.length = 0;
-  render();
-  input.focus();
+    if (!ready.length) {
+      showMessage('Type or scan a rack number, then confirm the pickup.', true);
+      return;
+    }
+    const form = new FormData();
+    form.append('customer_id', DRIVER ? '' : chosenCustomer());
+    form.append('truck_plate', document.getElementById('plate').value);
+    form.append('racks', JSON.stringify(ready.map(row => row.rack)));
+    form.append('methods', JSON.stringify(ready.reduce((map, row) => {
+      map[row.rack] = row.scan_method || 'typed';
+      return map;
+    }, {})));
+    const damaged = ready.filter(row => row.damaged);
+    form.append('damaged', JSON.stringify(damaged.map(row => row.rack)));
+    form.append('notes', JSON.stringify(damaged.reduce((map, row) => {
+      map[row.rack] = row.note || '';
+      return map;
+    }, {})));
+    damaged.forEach(row => {
+      (row.files || []).forEach(item => {
+        form.append('photos-' + row.rack, item.file, item.file.name || 'damage.jpg');
+      });
+    });
+    const res = await fetch('/api/racks/pickup', {method: 'POST', body: form});
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showMessage(body.error || 'The pickup was not saved.', true);
+      return;
+    }
+    const picked = (body.moved && body.moved.length) ? body.moved : (body.already || []);
+    showMessage('Picked up ' + picked.join(', ') + '.', false);
+    scans.length = 0;
+    render();
+    input.value = '';
+    input.focus();
+  } catch (error) {
+    showMessage((error && error.message) || 'The pickup was not saved.', true);
+  } finally {
+    submitting = false;
+    button.disabled = false;
+  }
 });
 {% if not driver %}
 fetch('/api/racks/sites').then(res => res.json()).then(rows => {
