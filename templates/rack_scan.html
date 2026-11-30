@@ -114,6 +114,16 @@ function buzz() {
 function accepted(row) {
   return row.result === 'ok' || row.result === 'needs_delivery';
 }
+function rackKey(value) {
+  const text = String(value == null ? '' : value).trim();
+  if (!text) return '';
+  if (/^\d+$/.test(text)) return text.replace(/^0+/, '') || '0';
+  return text.toLowerCase();
+}
+function noteAlready(number) {
+  document.getElementById('message').textContent = number + ' already added';
+}
+const pendingAdds = new Set();
 function render() {
   if (!scans.length) { list.innerHTML = '<p class="note">No racks scanned yet.</p>'; return; }
   const ready = scans.filter(accepted);
@@ -200,23 +210,41 @@ function chosenCustomer() {
 }
 async function addScan(raw, options) {
   const text = String(raw || '');
-  if (!text.trim()) return;
-  const res = await fetch('/api/racks/check', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({
-      text: text,
-      customer_id: DRIVER ? '' : chosenCustomer(),
-      already: scans.filter(accepted).map(row => row.rack),
-      scan_method: (options && options.method) || 'typed'
-    })
-  });
-  const body = await res.json().catch(() => ({result: 'unknown', message: 'Could not check that rack', raw: text, rack: text.trim()}));
-  body.scan_method = (options && options.method) || 'typed';
-  scans.push(body);
-  beep(accepted(body));
-  render();
-  if (options && options.keepValue) input.value = text.trim();
-  else input.value = '';
+  const key = rackKey(text);
+  if (!key) return;
+  const prior = scans.find(row => row.rack && rackKey(row.rack) === key);
+  if (prior || pendingAdds.has(key)) {
+    noteAlready(prior && prior.rack ? prior.rack : key);
+    beep(false);
+    if (!(options && options.keepValue)) input.value = '';
+    input.focus();
+    return;
+  }
+  pendingAdds.add(key);
+  try {
+    const res = await fetch('/api/racks/check', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        text: text,
+        customer_id: DRIVER ? '' : chosenCustomer(),
+        already: scans.filter(accepted).map(row => row.rack),
+        scan_method: (options && options.method) || 'typed'
+      })
+    });
+    const body = await res.json().catch(() => ({result: 'unknown', message: 'Could not check that rack', raw: text, rack: key}));
+    body.scan_method = (options && options.method) || 'typed';
+    if (body.result === 'already' || scans.some(row => row.rack && rackKey(row.rack) === rackKey(body.rack || key))) {
+      noteAlready(body.rack || key);
+      beep(false);
+    } else {
+      scans.push(body);
+      beep(accepted(body));
+      render();
+    }
+  } finally {
+    pendingAdds.delete(key);
+  }
+  if (!(options && options.keepValue)) input.value = '';
   input.focus();
 }
 function qrbox(viewWidth, viewHeight) {
@@ -313,17 +341,29 @@ document.getElementById('camera').addEventListener('click', async () => {
     await stopCamera();
   }
 });
+let submitting = false;
 document.getElementById('confirm').addEventListener('click', async () => {
+  if (submitting) return;
   const ready = scans.filter(accepted);
+  const seen = new Set();
+  const unique = ready.filter(row => {
+    const key = rackKey(row.rack);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const button = document.getElementById('confirm');
+  submitting = true;
+  button.disabled = true;
   const form = new FormData();
   form.append('customer_id', DRIVER ? '' : chosenCustomer());
   form.append('truck_plate', document.getElementById('plate').value);
-  form.append('racks', JSON.stringify(ready.map(row => row.rack)));
-  form.append('methods', JSON.stringify(ready.reduce((map, row) => {
+  form.append('racks', JSON.stringify(unique.map(row => row.rack)));
+  form.append('methods', JSON.stringify(unique.reduce((map, row) => {
     map[row.rack] = row.scan_method || 'typed';
     return map;
   }, {})));
-  const damaged = ready.filter(row => row.damaged);
+  const damaged = unique.filter(row => row.damaged);
   form.append('damaged', JSON.stringify(damaged.map(row => row.rack)));
   form.append('notes', JSON.stringify(damaged.reduce((map, row) => {
     map[row.rack] = row.note || '';
@@ -334,14 +374,20 @@ document.getElementById('confirm').addEventListener('click', async () => {
       form.append('photos-' + row.rack, item.file, item.file.name || 'damage.jpg');
     });
   });
-  const res = await fetch('/api/racks/pickup', {method: 'POST', body: form});
-  const body = await res.json().catch(() => ({}));
-  const message = document.getElementById('message');
-  if (!res.ok) { message.textContent = body.error || 'The pickup was not saved'; return; }
-  message.textContent = 'Picked up ' + (body.moved || []).join(', ');
-  scans.length = 0;
-  render();
-  input.focus();
+  try {
+    const res = await fetch('/api/racks/pickup', {method: 'POST', body: form});
+    const body = await res.json().catch(() => ({}));
+    const message = document.getElementById('message');
+    if (!res.ok) { message.textContent = body.error || 'The pickup was not saved'; return; }
+    const picked = (body.moved && body.moved.length) ? body.moved : (body.already || []);
+    message.textContent = 'Picked up ' + picked.join(', ');
+    scans.length = 0;
+    render();
+    input.focus();
+  } finally {
+    submitting = false;
+    button.disabled = false;
+  }
 });
 {% if not driver %}
 fetch('/api/racks/sites').then(res => res.json()).then(rows => {
