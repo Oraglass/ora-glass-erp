@@ -9621,8 +9621,8 @@ def set_order_status(order_id):
                 changes.append({'field': 'invoice', 'action': 'kept', 'new': 'Legacy jobs are not invoiced.'})
             elif updated.get('shipments'):
                 changes.append({'field': 'shipments', 'action': 'kept', 'new': 'Billing follows the shipments.'})
-            elif updated.get('invoice_id'):
-                return None, 'This order already has an invoice.'
+            elif updated.get('invoice_id') or updated.get('customer_invoice_id'):
+                changes.append({'field': 'invoice', 'action': 'kept', 'new': 'The existing invoice is kept.'})
             else:
                 issued, issue_error = _issue_delivery_invoices(updated, user)
                 if issue_error:

@@ -6,6 +6,7 @@ A driver scan confirms the rack and does not open a second trip. Removing or
 re-reading the packing list adjusts that allocation.
 """
 
+import logging
 import os
 import re
 import uuid
@@ -42,6 +43,7 @@ STATUS_LABELS = {
     RETURNED: 'Returned',
     DAMAGED: 'Damaged',
 }
+AUTO_DELIVERY_NOTE = 'auto-delivered on driver pickup'
 MAX_DAMAGE_PHOTOS = 8
 MAX_DAMAGE_EDGE = 1600
 REPORT_OPEN = 'open'
@@ -540,10 +542,31 @@ def note_packing_return(number, packing_number, name, user, moment=None):
     )
 
 
+def _collected_after_delivery(row, order):
+    """True when this order's delivery was already recorded and the rack was picked up."""
+    order_id = (order or {}).get('id')
+    delivered = False
+    collected = False
+    for item in (row or {}).get('history') or []:
+        if not isinstance(item, dict):
+            continue
+        action = item.get('action')
+        if action == 'packed':
+            delivered = False
+            collected = False
+        elif action == 'delivered' and item.get('order_id') == order_id:
+            delivered = True
+            collected = False
+        elif action == 'picked_up' and delivered:
+            collected = True
+    return collected
+
+
 def deliver_order(order, user, moment=None):
-    """Move racks on delivered shipments into that customer's inventory."""
+    """Move racks on delivered shipments, and packed racks when the order is delivered."""
     delivered = _delivered_shipments(order)
-    if not delivered:
+    order_delivered = str((order or {}).get('status') or '').lower() == 'delivered'
+    if not delivered and not order_delivered:
         return []
 
     def change(racks):
@@ -554,8 +577,24 @@ def deliver_order(order, user, moment=None):
                 row = racks.get(number)
                 if row and row.get('status') == AT_CUSTOMER:
                     continue
+                if row and row.get('status') != PACKED and _collected_after_delivery(row, order):
+                    continue
                 row = row or _blank(number, name)
                 racks[number] = _apply_customer(row, order, shipment, when, name, user, moment)
+                if number not in moved:
+                    moved.append(number)
+        if order_delivered:
+            when = _stamp(moment)[:10]
+            shipment = {'id': None, 'number': '', 'status': 'delivered', 'delivered_on': when}
+            for number, _label, name in current_packing_racks(order):
+                row = racks.get(number)
+                if not isinstance(row, dict) or row.get('order_id') != (order or {}).get('id'):
+                    continue
+                if row.get('status') != PACKED:
+                    continue
+                racks[number] = _apply_customer(
+                    row, order, shipment, when, name or row.get('name') or '', user, moment,
+                )
                 if number not in moved:
                     moved.append(number)
         return moved
@@ -769,7 +808,8 @@ def check_scan(racks, raw, customer_id='', already=None):
     holder_id = row.get('customer_id') or ''
     holder_name = row.get('customer_name') or ''
     at_customer = row.get('status') == AT_CUSTOMER and bool(holder_id)
-    if not at_customer:
+    packed_for_customer = row.get('status') == PACKED and bool(holder_id)
+    if not at_customer and not packed_for_customer:
         where = STATUS_LABELS.get(row.get('status'), 'Ora Glass')
         return {
             'result': 'not_at_customer',
@@ -781,11 +821,25 @@ def check_scan(racks, raw, customer_id='', already=None):
             'name': row.get('name') or '',
         }
     if customer_id and holder_id != customer_id:
+        if packed_for_customer:
+            message = f'This rack is allocated to {holder_name or "another customer"}, not the customer you selected.'
+        else:
+            message = f'This rack is not at this customer. It is at {holder_name or "another customer"}.'
         return {
             'result': 'wrong_customer',
             'rack': rack,
             'raw': raw_text,
-            'message': f'This rack is not at this customer. It is at {holder_name or "another customer"}.',
+            'message': message,
+            'customer_id': holder_id,
+            'customer_name': holder_name,
+            'name': row.get('name') or '',
+        }
+    if packed_for_customer:
+        return {
+            'result': 'needs_delivery',
+            'rack': rack,
+            'raw': raw_text,
+            'message': 'Not marked delivered yet, will be marked delivered and picked up',
             'customer_id': holder_id,
             'customer_name': holder_name,
             'name': row.get('name') or '',
@@ -799,6 +853,36 @@ def check_scan(racks, raw, customer_id='', already=None):
         'customer_name': holder_name,
         'name': row.get('name') or '',
     }
+
+
+def _record_auto_delivery(row, user, moment):
+    """Write the delivery Mark delivered would record for this rack. The order itself is not changed."""
+    before_place = _location_of(row)
+    holder_id = row.get('customer_id') or ''
+    holder_name = row.get('customer_name') or ''
+    when = _stamp(moment)[:10]
+    row['status'] = AT_CUSTOMER
+    row['since'] = when
+    delivered = _event(
+        'delivered', user, moment,
+        customer_id=holder_id,
+        customer_name=holder_name,
+        customer_before_id=holder_id,
+        customer_before_name=holder_name,
+        customer_after_id=holder_id,
+        customer_after_name=holder_name,
+        location_before=before_place,
+        location_after=holder_name or 'Customer',
+        order_id=row.get('order_id'),
+        shipment_id=row.get('shipment_id'),
+        shipment_number=row.get('shipment_number') or '',
+        truck_plate=row.get('truck_plate') or '',
+        packing_number=row.get('packing_number') or '',
+        note=AUTO_DELIVERY_NOTE,
+    )
+    row['delivered_at'] = delivered['at']
+    row.setdefault('history', []).append(delivered)
+    return row
 
 
 def confirm_pickup(numbers, customer_id, customer_name, truck_plate, user, moment=None, methods=None, damage=None):
@@ -821,10 +905,17 @@ def confirm_pickup(numbers, customer_id, customer_name, truck_plate, user, momen
         reports = []
         for number in wanted:
             verdict = check_scan(racks, number, customer_id, moved)
-            if verdict['result'] != 'ok':
+            if verdict['result'] not in {'ok', 'needs_delivery'}:
                 skipped.append(verdict)
                 continue
             row = racks[number]
+            acted = _now(moment)
+            if verdict['result'] == 'needs_delivery':
+                _record_auto_delivery(row, user, acted)
+                logging.getLogger('ora_glass.racks').info(
+                    'Auto-delivered rack %s on driver pickup for %s order %s. The order status was left unchanged.',
+                    number, row.get('customer_name') or '', row.get('order_id'),
+                )
             held_id = row.get('customer_id') or customer_id
             held_name = row.get('customer_name') or customer_name
             held_order = row.get('order_id')
@@ -855,7 +946,7 @@ def confirm_pickup(numbers, customer_id, customer_name, truck_plate, user, momen
                 summary = summary + ' ' + note
             event_id = uuid.uuid4().hex if damaged else ''
             event = _event(
-                'picked_up', user, moment,
+                'picked_up', user, acted,
                 customer_id=held_id,
                 customer_name=held_name,
                 customer_before_id=held_id,
