@@ -1264,3 +1264,49 @@ def test_mark_delivered_on_an_invoiced_packed_order(client):
     ready = client.post('/api/racks/check', json={'text': '5016', 'already': []})
     assert ready.get_json()['result'] == 'ok'
     assert ready.get_json()['customer_name'] == 'Harbor Glass'
+
+
+def test_each_rack_is_added_and_picked_up_once(client):
+    _users()
+    _made_packed_order()
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    page = client.get('/racks/scan').get_data(as_text=True)
+    assert 'already added' in page
+    assert 'function rackKey' in page
+    assert 'button.disabled = true' in page
+    assert 'if (submitting) return' in page
+    listed = client.get('/api/racks').get_json()
+    assert any(row['number'] == '5016' and row['status'] == 'packed' for row in listed)
+    first = client.post('/api/racks/check', json={'text': '5016', 'customer_id': 'harbor-glass', 'already': []})
+    assert first.get_json()['result'] == 'needs_delivery'
+    assert first.get_json()['rack'] == '5016'
+    padded = client.post('/api/racks/check', json={'text': ' 05016 ', 'customer_id': 'harbor-glass', 'already': []})
+    assert padded.get_json()['rack'] == '5016'
+    duplicate = client.post('/api/racks/check', json={
+        'text': '05016', 'customer_id': 'harbor-glass', 'already': ['5016'],
+    })
+    assert duplicate.get_json()['result'] == 'already'
+    assert duplicate.get_json()['message'] == '5016 already added'
+    picked = client.post('/api/racks/pickup', json={
+        'customer_id': 'harbor-glass', 'truck_plate': 'VAN-2',
+        'racks': ['5016', '5016', ' 05016 '],
+    })
+    assert picked.status_code == 200, picked.get_json()
+    assert picked.get_json()['moved'] == ['5016']
+    home = load_racks()['5016']
+    assert home['status'] == 'returned'
+    assert home['customer_id'] == ''
+    assert [item.get('action') for item in home['history']].count('picked_up') == 1
+    assert [item.get('action') for item in home['history']].count('delivered') == 1
+    repeat = client.post('/api/racks/pickup', json={
+        'customer_id': 'harbor-glass', 'racks': ['5016', '05016'],
+    })
+    assert repeat.status_code == 200, repeat.get_json()
+    assert repeat.get_json()['moved'] == []
+    assert repeat.get_json()['already'] == ['5016']
+    again = load_racks()['5016']
+    assert again['status'] == 'returned'
+    assert again['customer_id'] == ''
+    assert [item.get('action') for item in again['history']].count('picked_up') == 1
+    stock = client.post('/api/racks/pickup', json={'customer_id': 'harbor-glass', 'racks': ['9999']})
+    assert stock.status_code == 400
