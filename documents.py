@@ -16,6 +16,7 @@ from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Tabl
 
 from copy_notes import strip_copy_history
 from production import dimensions_mm_in, floor_code, lookup_product, makeup_from_spec
+from money_format import format_amount
 from quoting import DRAWING_NOTE, area_sqf
 
 COMPANY_ADDRESS = '2312 Leatherwood Pl,<br/>Lynden, WA 98264,USA'
@@ -34,7 +35,7 @@ def currency_prefix(currency):
 
 
 def money_text(currency, amount):
-    return f'{currency_prefix(currency)} {float(amount or 0):.2f}'
+    return f'{currency_prefix(currency)} {format_amount(amount)}'
 
 
 def format_date(value):
@@ -594,7 +595,7 @@ def charge_label(item, currency):
     kind = (item or {}).get('kind')
     label = 'DWG drawing creation' if kind == 'dwg_creation' else 'Irregular shape surcharge'
     code = 'CAD' if str(currency or '').lower() == 'cad' else 'USD'
-    return f'{label} +{code} ${_line_total(item):.2f}'
+    return f'{label} +{code} ${format_amount(_line_total(item))}'
 
 
 def _line_total(item):
@@ -636,7 +637,7 @@ def _size_table(items, currency, styles):
                 'area': '',
                 'price_sqf': '',
                 'price_pc': '',
-                'amount': f'{_line_total(item):.2f}',
+                'amount': format_amount(_line_total(item)),
             })
             continue
         pieces = _pieces(item)
@@ -664,9 +665,9 @@ def _size_table(items, currency, styles):
             'desc': line_description(item),
             'notes': [],
             'area': '' if not area else f'{area:.2f}',
-            'price_sqf': '' if price_sqf in (None, '', 0, '0') else f'{_number(price_sqf):.2f}',
-            'price_pc': '' if price_pc in (None, '') else f'{_number(price_pc):.2f}',
-            'amount': f'{amount:.2f}',
+            'price_sqf': '' if price_sqf in (None, '', 0, '0') else format_amount(price_sqf),
+            'price_pc': '' if price_pc in (None, '') else format_amount(price_pc),
+            'amount': format_amount(amount),
         })
     for entry in body:
         desc = entry['desc']
@@ -716,12 +717,12 @@ def _sqf_table(items, currency, styles):
                 'number': '',
                 'desc': escape(str(item.get('name') or '')),
                 'notes': [],
-                'amount': f'{amount:.2f}',
+                'amount': format_amount(amount),
             })
             continue
         number += 1
         total_pcs += _pieces(item) or 1
-        body.append({'number': str(number), 'desc': line_description(item), 'notes': [], 'amount': f'{amount:.2f}'})
+        body.append({'number': str(number), 'desc': line_description(item), 'notes': [], 'amount': format_amount(amount)})
     for entry in body:
         desc = entry['desc']
         if entry['notes']:
@@ -734,7 +735,7 @@ def _sqf_table(items, currency, styles):
     rows.append([
         Paragraph('', styles['cell']),
         Paragraph('<b>TOTAL</b>', styles['foot']),
-        Paragraph(f'<b>{total_money:.2f}</b>', styles['num']),
+        Paragraph(f'<b>{format_amount(total_money)}</b>', styles['num']),
     ])
     table = Table(rows, colWidths=[0.45 * inch, 6.0 * inch, 1.25 * inch], repeatRows=1)
     table.setStyle(_grid())

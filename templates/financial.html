@@ -85,7 +85,7 @@ function esc(value) {
   return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 function money(currency, amount) {
-  return esc(String(currency || '').toUpperCase()) + ' $' + Number(amount || 0).toFixed(2);
+  return esc(formatMoney(currency, amount));
 }
 function ymd(date) {
   const month = String(date.getMonth() + 1).padStart(2, '0');

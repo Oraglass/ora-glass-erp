@@ -253,8 +253,8 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 <td>{{ row.kind }}</td>
 <td>{{ row.label }}</td>
 {% for tier in ('T1', 'T2', 'T3', 'T4', 'T5') %}
-<td>{{ '%.2f'|format(row.prices[tier].usd) }}</td>
-<td>{{ '%.2f'|format(row.prices[tier].cad) }}</td>
+<td>{{ row.prices[tier].usd|amount }}</td>
+<td>{{ row.prices[tier].cad|amount }}</td>
 {% endfor %}
 </tr>
 {% endfor %}

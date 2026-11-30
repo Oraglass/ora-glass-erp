@@ -207,10 +207,9 @@ function qboErrorHtml(message, href) {
   return '<a class="error" href="' + esc(href || '/settings/quickbooks') + '">' + esc(message) + '</a>';
 }
 function formatDollars(amount) {
-  const value = Number(amount) || 0;
-  const sign = value < 0 ? '-' : '';
-  const body = Math.abs(value).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-  return sign + '$' + body;
+  const text = formatAmount(amount);
+  if (text.charAt(0) === '-') return '-$' + text.slice(1);
+  return '$' + text;
 }
 function summaryMoney(currency, amount) {
   return formatDollars(amount);
@@ -236,7 +235,7 @@ function invoiceSummary(invoice) {
   }).join('') + '</table>';
 }
 function money(currency, amount) {
-  return esc(String(currency || '').toUpperCase()) + ' $' + Number(amount || 0).toFixed(2);
+  return esc(formatMoney(currency, amount));
 }
 let customerRows = [];
 function selectedIssuer() {
@@ -343,7 +342,7 @@ function renderInvoiceSummary(rows) {
     totals[code].balance += Number(row.balance) || 0;
   });
   const codes = Object.keys(totals).sort();
-  box.textContent = codes.length ? 'Totals by currency: ' + codes.map(code => code.toUpperCase() + ' $' + totals[code].total.toFixed(2) + ' · balance $' + totals[code].balance.toFixed(2)).join('    ') : '';
+  box.textContent = codes.length ? 'Totals by currency: ' + codes.map(code => formatMoney(code, totals[code].total) + ' · balance ' + formatMoney(code, totals[code].balance)).join('    ') : '';
 }
 function renderInvoices(rows) {
   const body = document.getElementById('invoice-list');
@@ -370,7 +369,7 @@ function renderDetail(invoice) {
   const lineRow = item => '<tr><td>' + esc(item.name) + '</td><td class="num">' + esc(item.display_qty != null && item.display_qty !== '' ? item.display_qty : (item.pcs || '')) + '</td><td class="num">' + formatDollars(item.total) + '</td></tr>';
   const lines = iguLines.map(lineRow).join('');
   const serviceBlock = serviceLines.length ? '<table id="invoice-services"><caption>Services</caption><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">' + esc(String(invoice.currency || '').toUpperCase()) + '</th></tr></thead><tbody>' + serviceLines.map(lineRow).join('') + '</tbody></table>' : '';
-  const fxLine = invoice.fx_rate ? '<p class="note">FXUSDCAD ' + esc(invoice.fx_rate) + ' on ' + esc(invoice.fx_date || '') + (invoice.cad_total != null ? ' · CAD $' + Number(invoice.cad_total).toFixed(2) : '') + '</p>' : '';
+  const fxLine = invoice.fx_rate ? '<p class="note">FXUSDCAD ' + esc(invoice.fx_rate) + ' on ' + esc(invoice.fx_date || '') + (invoice.cad_total != null ? ' · ' + esc(formatMoney('CAD', invoice.cad_total)) : '') + '</p>' : '';
   const shipment = (invoice.packing && invoice.packing.shipment) || null;
   const shipmentRows = shipment ? (shipment.rows || []) : [];
   const shipmentTotal = shipment ? (shipment.total || {}) : {};
