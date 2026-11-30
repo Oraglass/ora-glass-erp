@@ -86,6 +86,7 @@ def test_stale_packed_orders_are_listed_and_then_clear(client):
     assert [row['id'] for row in again] == [12, 16]
     rejected = client.post('/api/settings/stale-packed-days', json={'days': 0})
     assert rejected.status_code == 400
+    assert b'whole number from 1 to 365' in rejected.data
     record = packed_reminders.run_check()
     assert record['threshold'] == 10
     assert record['order_ids'] == [12, 16]
@@ -97,6 +98,41 @@ def test_stale_packed_orders_are_listed_and_then_clear(client):
     save_orders(orders)
     left = [row['id'] for row in packed_reminders.stale_orders(load_orders(), threshold=10)]
     assert left == [12]
+
+
+def test_admin_form_saves_the_packed_reminder_and_the_page_reads_it_back(client):
+    import packed_reminders
+    write_user('admin@oraglass.us', 'admin')
+    write_user('pat@oraglass.us', 'sales')
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    home = client.get('/dashboard')
+    assert b'method="post"' in home.data
+    assert b'name="csrf_token"' in home.data
+    assert b'value="30"' in home.data
+    saved = client.post('/api/settings/stale-packed-days', data={'days': '14'}, follow_redirects=True)
+    assert saved.status_code == 200
+    assert b'class="flash success">Saved' in saved.data
+    assert b'value="14"' in saved.data
+    assert packed_reminders.threshold_days() == 14
+    save_orders([_order(21, 20)])
+    listed = client.get('/api/orders/stale-packed').get_json()
+    assert listed['days'] == 14
+    assert [row['id'] for row in listed['orders']] == [21]
+    assert packed_reminders.run_check()['threshold'] == 14
+    again = client.get('/dashboard')
+    assert b'value="14"' in again.data
+    assert b'more than 14 days' in client.get('/orders').data
+    rejected = client.post('/api/settings/stale-packed-days', data={'days': 'abc'}, follow_redirects=True)
+    assert b'Enter a whole number from 1 to 365.' in rejected.data
+    assert b'value="14"' in rejected.data
+    assert packed_reminders.threshold_days() == 14
+    too_big = client.post('/api/settings/stale-packed-days', data={'days': '366'}, follow_redirects=True)
+    assert b'Enter a whole number from 1 to 365.' in too_big.data
+    client.post('/logout')
+    assert login(client, 'pat@oraglass.us').status_code == 302
+    denied = client.post('/api/settings/stale-packed-days', data={'days': '7'})
+    assert denied.status_code == 403
+    assert packed_reminders.threshold_days() == 14
 
 
 def test_the_packed_clock_starts_when_the_order_becomes_packed():

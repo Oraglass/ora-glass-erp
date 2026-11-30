@@ -50,13 +50,13 @@ def threshold_days():
 
 def save_threshold(days):
     if isinstance(days, bool):
-        return None, 'Enter a whole number of days.'
+        return None, 'Enter a whole number from 1 to 365.'
     try:
-        value = int(days)
+        value = int(str(days).strip())
     except (TypeError, ValueError):
-        return None, 'Enter a whole number of days.'
-    if value < 1 or value > 3650:
-        return None, 'The reminder must be between 1 and 3650 days.'
+        return None, 'Enter a whole number from 1 to 365.'
+    if value < 1 or value > 365:
+        return None, 'Enter a whole number from 1 to 365.'
     path = _settings_path()
     with lock_for(path):
         atomic_write_json(path, {'stale_packed_days': value})

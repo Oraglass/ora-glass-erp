@@ -3178,12 +3178,27 @@ def dismiss_stale_packed(order_id):
 @app.route('/api/settings/stale-packed-days', methods=['POST'])
 @admin_required
 def save_stale_packed_days():
-    data = json_body() or {}
+    """Save the packed-reminder threshold. The dashboard form posts here.
+
+    The number is stored in order_reminder_settings.json on DATA_DIR, the same
+    disk Render mounts at /data. A redeploy does not wipe that file. The
+    dashboard count and the daily check both read it back through threshold_days.
+    """
     import packed_reminders
-    saved, error = packed_reminders.save_threshold(data.get('days'))
+    if request.is_json:
+        raw = (json_body() or {}).get('days')
+    else:
+        raw = request.form.get('days')
+    saved, error = packed_reminders.save_threshold(raw)
+    if request.is_json:
+        if error:
+            return json_error(error, 400)
+        return jsonify({'days': saved, 'message': 'Saved'})
     if error:
-        return json_error(error, 400)
-    return jsonify({'days': saved})
+        flash(error, 'error')
+    else:
+        flash('Saved', 'success')
+    return redirect(url_for('dashboard'))
 
 
 @app.route('/orders/<int:order_id>')
