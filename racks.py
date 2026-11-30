@@ -83,6 +83,30 @@ def rack_number_from_scan(text):
     return str(text if text is not None else '').strip()
 
 
+def rack_key(text):
+    """Trimmed, case-insensitive identity. Numeric racks ignore leading zeros."""
+    raw = rack_number_from_scan(text)
+    if not raw:
+        return ''
+    if raw.isdigit():
+        return raw.lstrip('0') or '0'
+    return raw.casefold()
+
+
+def stored_rack_number(racks, text):
+    """The rack number as it is stored, when this scan matches one."""
+    key = rack_key(text)
+    if not key:
+        return ''
+    for number in racks or {}:
+        if rack_key(number) == key:
+            return str(number)
+    raw = rack_number_from_scan(text)
+    if raw.isdigit():
+        return raw.lstrip('0') or '0'
+    return raw
+
+
 def _rack_numbers(text):
     """Rack numbers typed on the shipping panel, including a comma-separated list."""
     import re
@@ -750,12 +774,12 @@ def backfill_from_orders(orders, user=None):
 
 def record_scan(raw, user, scan_method='', moment=None):
     """Keep a scan on the rack. An unknown number does not create a rack."""
-    number = rack_number_from_scan(raw)
-    method = _scan_method(scan_method) or 'typed'
-    if not number:
+    if not rack_key(raw):
         return False
+    method = _scan_method(scan_method) or 'typed'
 
     def change(racks):
+        number = stored_rack_number(racks, raw)
         row = racks.get(number)
         if not isinstance(row, dict):
             return False
@@ -788,13 +812,13 @@ def check_scan(racks, raw, customer_id='', already=None):
     With no customer id, the rack's current customer is the answer. A chosen
     customer still warns when the rack is somewhere else.
     """
-    rack = rack_number_from_scan(raw)
+    rack = stored_rack_number(racks, raw)
     raw_text = '' if raw is None else str(raw)
-    seen = {str(item).strip() for item in (already or [])}
+    seen = {rack_key(item) for item in (already or [])}
     if not rack:
         return {'result': 'unknown', 'rack': '', 'raw': raw_text, 'message': 'That scan did not include a rack number.', 'customer_id': '', 'customer_name': ''}
-    if rack in seen:
-        return {'result': 'already', 'rack': rack, 'raw': raw_text, 'message': 'Already scanned.', 'customer_id': '', 'customer_name': ''}
+    if rack_key(rack) in seen:
+        return {'result': 'already', 'rack': rack, 'raw': raw_text, 'message': f'{rack} already added', 'customer_id': '', 'customer_name': ''}
     row = (racks or {}).get(rack)
     if not row:
         return {
@@ -885,29 +909,67 @@ def _record_auto_delivery(row, user, moment):
     return row
 
 
+def _already_collected(row):
+    """The rack was already picked up, so a repeat confirm must not write history again."""
+    if not isinstance(row, dict) or row.get('customer_id'):
+        return False
+    if row.get('status') not in {RETURNED, DAMAGED}:
+        return False
+    for item in reversed(row.get('history') or []):
+        if not isinstance(item, dict):
+            continue
+        action = item.get('action')
+        if action == 'picked_up':
+            return True
+        if action in {'packed', 'delivered'}:
+            return False
+    return False
+
+
 def confirm_pickup(numbers, customer_id, customer_name, truck_plate, user, moment=None, methods=None, damage=None):
     """Bring the scanned racks back to Ora Glass.
 
     An empty customer id uses the customer each rack is at now. The pickup is
     still written on that rack's history.
     """
-    wanted = []
-    for number in numbers or []:
-        cleaned = rack_number_from_scan(number)
-        if cleaned and cleaned not in wanted:
-            wanted.append(cleaned)
     chosen = methods or {}
     flagged = damage if isinstance(damage, dict) else {}
+
+    def _info_for(mapping, number):
+        if not isinstance(mapping, dict):
+            return None
+        if number in mapping:
+            return mapping.get(number)
+        key = rack_key(number)
+        for raw, info in mapping.items():
+            if rack_key(raw) == key:
+                return info
+        return None
 
     def change(racks):
         moved = []
         skipped = []
+        already = []
         reports = []
+        wanted = []
+        seen = set()
+        for number in numbers or []:
+            stored = stored_rack_number(racks, number)
+            key = rack_key(stored)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            wanted.append(stored)
         for number in wanted:
+            row = racks.get(number) if isinstance(racks.get(number), dict) else None
+            if row and _already_collected(row):
+                already.append(number)
+                continue
             verdict = check_scan(racks, number, customer_id, moved)
             if verdict['result'] not in {'ok', 'needs_delivery'}:
                 skipped.append(verdict)
                 continue
+            number = verdict['rack']
             row = racks[number]
             acted = _now(moment)
             if verdict['result'] == 'needs_delivery':
@@ -921,7 +983,8 @@ def confirm_pickup(numbers, customer_id, customer_name, truck_plate, user, momen
             held_order = row.get('order_id')
             held_shipment = row.get('shipment_id')
             held_shipment_number = row.get('shipment_number') or ''
-            info = flagged.get(number) if isinstance(flagged.get(number), dict) else None
+            info = _info_for(flagged, number)
+            info = info if isinstance(info, dict) else None
             damaged = info is not None
             note = str((info or {}).get('note') or '').strip()
             photos = [
@@ -958,7 +1021,7 @@ def confirm_pickup(numbers, customer_id, customer_name, truck_plate, user, momen
                 shipment_number=held_shipment_number,
                 truck_plate=truck_plate or '',
                 packing_number=row.get('packing_number') or '',
-                scan_method=_scan_method(chosen.get(number)),
+                scan_method=_scan_method(_info_for(chosen, number) or chosen.get(number)),
                 note=summary,
                 damaged=damaged,
                 damage_note=note if damaged else '',
@@ -991,7 +1054,7 @@ def confirm_pickup(numbers, customer_id, customer_name, truck_plate, user, momen
                     'closed_at': '',
                     'closed_by': '',
                 })
-        return {'moved': moved, 'skipped': skipped, 'reports': reports}
+        return {'moved': moved, 'already': already, 'skipped': skipped, 'reports': reports}
 
     result = _mutate(change)
     drafts = (result or {}).get('reports') or []

@@ -173,17 +173,24 @@ def test_driver_pickup_warns_and_returns_the_rack(client):
     assert b'id="add-rack"' in page.data
     assert b'id="wedge-rack"' not in page.data
     assert b'Keyboard scanner' not in page.data
-    assert b'cdn.jsdelivr.net/npm/html5-qrcode' in page.data
+    assert b'cdn.jsdelivr.net/npm/html5-qrcode' not in page.data
+    assert b'/static/jsQR.js' in page.data
     assert b'>Start camera<' in page.data
+    assert b'Take photo' in page.data
     assert b'id="keep-scanning"' in page.data
-    assert b"facingMode: 'environment'" in page.data
-    assert b'fps: 10' in page.data
-    assert b'0.7' in page.data
-    assert b'useBarCodeDetectorIfSupported: false' in page.data
-    assert b'formatsToSupport' in page.data
+    assert b"facingMode: {ideal: 'environment'}" in page.data
+    assert b'width: {ideal: 1280}' in page.data
+    assert b'playsinline' in page.data
+    assert b'BarcodeDetector' in page.data
+    assert b'focusMode' in page.data
+    assert b'Scanning' in page.data
+    assert b'Record ' in page.data
+    assert b'id="scan-chip"' in page.data
     assert b'navigator.vibrate(150)' in page.data
     assert b'unlockBeep' in page.data
-    assert b'onCameraCode' in page.data
+    assert b'const typed = input.value.trim()' in page.data
+    html = page.get_data(as_text=True)
+    assert html.index('id="message"') < html.index('id="confirm"')
     assert b'id="customer"' in page.data
     sites = client.get('/api/racks/sites')
     assert sites.status_code == 200
@@ -1264,3 +1271,116 @@ def test_mark_delivered_on_an_invoiced_packed_order(client):
     ready = client.post('/api/racks/check', json={'text': '5016', 'already': []})
     assert ready.get_json()['result'] == 'ok'
     assert ready.get_json()['customer_name'] == 'Harbor Glass'
+
+
+def test_driver_typed_confirm_picks_up_packed_and_customer_racks(client):
+    import json
+    from storage import save_racks
+    _users()
+    customers = load_customers()
+    customers['highq'] = {
+        'id': 'highq', 'name': 'HighQ Developments Inc', 'country': 'United States',
+        'status': 'active', 'tier': 'T2', 'credit_approved': True,
+        'credit_limit': 100000, 'credit_currency': 'usd',
+    }
+    save_customers(customers)
+    save_orders([{
+        'id': 1,
+        'customer_id': 'highq',
+        'company': 'HighQ Developments Inc',
+        'project': 'Misc',
+        'status': 'made',
+        'currency': 'usd',
+        'items': [{
+            'name': 'Unit', 'pcs': 14, 'floor': 'W01', 'price_pc': 10, 'price_sqf': 10,
+            'sqf': 1, 'total': 140,
+            'spec': {'glass1': 'Clear Glass 4mm', 'temper1': 'n/a', 'width': 24, 'height': 36, 'unit': 'in'},
+        }],
+        'packing_lists': [
+            {'id': 1, 'current': True, 'rack': '5016', 'number': 'XF5016', 'lines': [{'serial': 1, 'qty': 14}]},
+            {'id': 2, 'current': True, 'rack': '2002', 'number': 'XF2002', 'lines': [{'serial': 1, 'qty': 14}]},
+        ],
+    }])
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    listed = client.get('/api/racks').get_json()
+    assert next(row for row in listed if row['number'] == '5016')['status'] == 'packed'
+    assert next(row for row in listed if row['number'] == '2002')['status'] == 'packed'
+    rows = load_racks()
+    rows['2002']['status'] = 'at_customer'
+    rows['2002']['since'] = '2026-11-20'
+    rows['2002']['customer_id'] = 'highq'
+    rows['2002']['customer_name'] = 'HighQ Developments Inc'
+    save_racks(rows)
+    created = client.post('/api/users', json={
+        'name': 'Dana Driver', 'email': 'dana@oraglass.us', 'role': 'driver',
+        'password': 'Validpass1', 'temporary': False,
+    })
+    assert created.status_code == 200, created.get_json()
+    client.post('/logout')
+    assert login(client, 'dana@oraglass.us').status_code == 302
+    packed = client.post('/api/racks/check', json={'text': '5016', 'scan_method': 'typed', 'already': []})
+    assert packed.get_json()['result'] == 'needs_delivery'
+    held = client.post('/api/racks/check', json={'text': '2002', 'scan_method': 'typed', 'already': ['5016']})
+    assert held.get_json()['result'] == 'ok'
+    picked = client.post('/api/racks/pickup', data={
+        'customer_id': '',
+        'truck_plate': 'VAN-1',
+        'racks': json.dumps(['5016', '2002', '05016']),
+        'methods': json.dumps({'5016': 'typed', '2002': 'typed'}),
+        'damaged': '[]',
+        'notes': '{}',
+    })
+    assert picked.status_code == 200, picked.get_json()
+    assert picked.get_json()['moved'] == ['5016', '2002']
+    home = load_racks()
+    packed_home = home['5016']
+    assert packed_home['status'] == 'returned'
+    assert packed_home['customer_id'] == ''
+    actions = [item.get('action') for item in packed_home['history']]
+    assert actions.index('delivered') < actions.index('picked_up')
+    assert [item.get('action') for item in packed_home['history']].count('picked_up') == 1
+    delivered = next(item for item in packed_home['history'] if item.get('action') == 'delivered')
+    assert delivered['note'] == 'auto-delivered on driver pickup'
+    customer_home = home['2002']
+    assert customer_home['status'] == 'returned'
+    assert customer_home['customer_id'] == ''
+    assert [item.get('action') for item in customer_home['history']].count('picked_up') == 1
+    assert load_orders()[0]['status'] == 'made'
+    repeat = client.post('/api/racks/pickup', data={
+        'racks': json.dumps(['5016', '2002']),
+        'methods': '{}',
+        'damaged': '[]',
+        'notes': '{}',
+    })
+    assert repeat.status_code == 200, repeat.get_json()
+    assert repeat.get_json()['moved'] == []
+    assert repeat.get_json()['already'] == ['5016', '2002']
+    again = load_racks()
+    assert [item.get('action') for item in again['5016']['history']].count('picked_up') == 1
+    assert [item.get('action') for item in again['2002']['history']].count('picked_up') == 1
+
+
+def test_rack_label_photo_decodes_to_the_rack_number(tmp_path):
+    import os
+    import subprocess
+    from PIL import Image
+    image_path = os.path.join(os.path.dirname(__file__), 'fixtures', 'rack-5016.png')
+    image = Image.open(image_path).convert('RGBA')
+    raw_path = tmp_path / 'rack-5016.rgba'
+    raw_path.write_bytes(image.tobytes())
+    script = r'''
+const fs = require('fs');
+const jsQR = require(process.argv[1]);
+const width = Number(process.argv[3]);
+const height = Number(process.argv[4]);
+const data = new Uint8ClampedArray(fs.readFileSync(process.argv[2]));
+const code = jsQR(data, width, height, {inversionAttempts: 'attemptBoth'});
+if (!code) process.exit(2);
+process.stdout.write(code.data);
+'''
+    result = subprocess.run(
+        ['node', '-e', script, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'static', 'jsQR.js')), str(raw_path), str(image.width), str(image.height)],
+        check=False, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == '5016'
