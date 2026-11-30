@@ -26,6 +26,7 @@ input,select{display:block;width:100%;margin-top:6px;font-size:22px;padding:14px
 .btn.secondary{background:#fff;color:#333;border:1px solid #ccc}
 .row{display:flex;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid #eee;font-size:20px}
 .ok{color:#166534}
+.caution{color:#854d0e;background:#fef9c3;border-radius:8px;padding:8px 10px}
 .warn{color:#9f1239}
 #reader{margin-top:12px}
 </style>
@@ -110,10 +111,13 @@ function buzz() {
     if (navigator.vibrate) navigator.vibrate(150);
   } catch (error) {}
 }
+function accepted(row) {
+  return row.result === 'ok' || row.result === 'needs_delivery';
+}
 function render() {
   if (!scans.length) { list.innerHTML = '<p class="note">No racks scanned yet.</p>'; return; }
-  const ready = scans.filter(row => row.result === 'ok');
-  const flagged = scans.filter(row => row.result !== 'ok');
+  const ready = scans.filter(accepted);
+  const flagged = scans.filter(row => !accepted(row));
   const groups = [];
   ready.forEach(row => {
     const name = row.customer_name || 'Unknown customer';
@@ -129,7 +133,9 @@ function render() {
     const rows = group.rows.map(row => {
       const photos = (row.files || []).map((file, index) => '<figure><img src="' + esc(file.url) + '" alt="Damage photo"><button type="button" data-remove-photo="' + esc(row.rack) + '" data-index="' + index + '">Remove</button></figure>').join('');
       const box = row.damaged ? '' : ' hidden';
-      return '<div class="row ok"><strong>' + esc(row.rack) + '</strong><span>' + esc(row.customer_name || group.name) + '</span></div>'
+      const tone = row.result === 'needs_delivery' ? 'caution' : 'ok';
+      const label = row.result === 'needs_delivery' ? row.message : (row.customer_name || group.name);
+      return '<div class="row ' + tone + '"><strong>' + esc(row.rack) + '</strong><span>' + esc(label) + '</span></div>'
         + '<label class="keep"><input type="checkbox" data-damaged="' + esc(row.rack) + '"' + (row.damaged ? ' checked' : '') + '> Damaged</label>'
         + '<div class="damage-box"' + box + ' data-damage-box="' + esc(row.rack) + '">'
         + '<label>Add photos of damage<input type="file" accept="image/*" capture="environment" multiple data-photos="' + esc(row.rack) + '"></label>'
@@ -146,7 +152,7 @@ function render() {
   list.innerHTML = html;
 }
 function scanByRack(number) {
-  return scans.find(row => row.result === 'ok' && row.rack === number);
+  return scans.find(row => accepted(row) && row.rack === number);
 }
 list.addEventListener('change', event => {
   const box = event.target.closest('[data-damaged]');
@@ -200,14 +206,14 @@ async function addScan(raw, options) {
     body: JSON.stringify({
       text: text,
       customer_id: DRIVER ? '' : chosenCustomer(),
-      already: scans.filter(row => row.result === 'ok').map(row => row.rack),
+      already: scans.filter(accepted).map(row => row.rack),
       scan_method: (options && options.method) || 'typed'
     })
   });
   const body = await res.json().catch(() => ({result: 'unknown', message: 'Could not check that rack', raw: text, rack: text.trim()}));
   body.scan_method = (options && options.method) || 'typed';
   scans.push(body);
-  beep(body.result === 'ok');
+  beep(accepted(body));
   render();
   if (options && options.keepValue) input.value = text.trim();
   else input.value = '';
@@ -308,7 +314,7 @@ document.getElementById('camera').addEventListener('click', async () => {
   }
 });
 document.getElementById('confirm').addEventListener('click', async () => {
-  const ready = scans.filter(row => row.result === 'ok');
+  const ready = scans.filter(accepted);
   const form = new FormData();
   form.append('customer_id', DRIVER ? '' : chosenCustomer());
   form.append('truck_plate', document.getElementById('plate').value);

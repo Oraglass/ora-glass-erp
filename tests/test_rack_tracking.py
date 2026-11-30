@@ -1099,3 +1099,168 @@ def test_damage_reports_list_repair_and_charge(client, monkeypatch):
     assert lines[0]['SalesItemLineDetail']['ItemRef']['name'] != 'Insulated Glass Units'
     again = client.post(f"/api/racks/damage-reports/{maple['id']}/repaired")
     assert again.status_code == 400
+
+
+def _made_packed_order(number='5016', pcs=14):
+    save_orders([{
+        'id': 1,
+        'customer_id': 'harbor-glass',
+        'company': 'Harbor Glass',
+        'project': 'Misc',
+        'status': 'made',
+        'currency': 'usd',
+        'items': [{
+            'name': 'Unit', 'pcs': pcs, 'floor': 'W01', 'price_pc': 10, 'price_sqf': 10,
+            'sqf': 1, 'total': 10 * pcs,
+            'spec': {'glass1': 'Clear Glass 4mm', 'temper1': 'n/a', 'width': 24, 'height': 36, 'unit': 'in'},
+        }],
+        'packing_lists': [{
+            'id': 1, 'current': True, 'rack': number, 'rack_name': 'A1900',
+            'number': 'XF5016', 'lines': [{'serial': 1, 'qty': pcs}],
+        }],
+    }])
+
+
+def test_packed_rack_can_be_picked_up_and_is_auto_delivered(client):
+    from datetime import datetime, timezone
+    _users()
+    _made_packed_order()
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    listed = client.get('/api/racks').get_json()
+    packed = next(row for row in listed if row['number'] == '5016')
+    assert packed['status'] == 'packed'
+    assert packed['status_label'] == 'Packed / allocated to customer'
+    shipped = client.post('/api/orders/1/ship-packed', json={'number': 'S1', 'date': '2026-11-15', 'rack': '5016'})
+    assert shipped.status_code == 200, shipped.get_json()
+    assert load_racks()['5016']['status'] == 'packed'
+    page = client.get('/racks/scan')
+    assert b'needs_delivery' in page.data
+    assert b'caution' in page.data
+    rows = load_racks()
+    rows['1001'] = {
+        'number': '1001', 'name': '', 'status': 'at_ora', 'customer_id': '', 'customer_name': '',
+        'since': '', 'order_id': None, 'shipment_id': None, 'shipment_number': '',
+        'truck_plate': '', 'packing_number': '', 'history': [],
+    }
+    from storage import save_racks
+    save_racks(rows)
+    stock = client.post('/api/racks/check', json={'text': '1001', 'customer_id': 'harbor-glass', 'already': []})
+    assert stock.get_json()['result'] == 'not_at_customer'
+    assert 'Not at a customer' in stock.get_json()['message']
+    unknown = client.post('/api/racks/check', json={'text': '9999', 'already': []})
+    assert unknown.get_json()['result'] == 'unknown'
+    wrong = client.post('/api/racks/check', json={'text': '5016', 'customer_id': 'maple', 'already': []})
+    assert wrong.get_json()['result'] == 'wrong_customer'
+    assert 'allocated to Harbor Glass' in wrong.get_json()['message']
+    waiting = client.post('/api/racks/check', json={'text': '5016', 'customer_id': 'harbor-glass', 'already': []})
+    body = waiting.get_json()
+    assert body['result'] == 'needs_delivery'
+    assert body['message'] == 'Not marked delivered yet, will be marked delivered and picked up'
+    assert body['customer_id'] == 'harbor-glass'
+    created = client.post('/api/users', json={
+        'name': 'Dana Driver', 'email': 'dana@oraglass.us', 'role': 'driver',
+        'password': 'Validpass1', 'temporary': False,
+    })
+    assert created.status_code == 200, created.get_json()
+    client.post('/logout')
+    assert login(client, 'dana@oraglass.us').status_code == 302
+    seen = client.post('/api/racks/check', json={'text': '5016', 'already': []})
+    assert seen.get_json()['result'] == 'needs_delivery'
+    picked = client.post('/api/racks/pickup', json={'racks': ['5016'], 'truck_plate': 'VAN-2'})
+    assert picked.status_code == 200, picked.get_json()
+    assert picked.get_json()['moved'] == ['5016']
+    home = load_racks()['5016']
+    assert home['status'] == 'returned'
+    assert home['customer_id'] == ''
+    actions = [item.get('action') for item in home['history']]
+    assert actions.index('delivered') < actions.index('picked_up')
+    delivered = next(item for item in home['history'] if item.get('action') == 'delivered')
+    pickup = next(item for item in home['history'] if item.get('action') == 'picked_up')
+    assert delivered['note'] == 'auto-delivered on driver pickup'
+    assert delivered['at'] == pickup['at']
+    assert delivered['at'][:10] == datetime.now(timezone.utc).date().isoformat()
+    assert pickup['customer_id'] == 'harbor-glass'
+    assert pickup['location_after'] == 'Ora Glass'
+    order = load_orders()[0]
+    assert order['status'] == 'made'
+    assert order['shipments'][0]['status'] == 'shipped'
+    client.post('/logout')
+    assert login(client, 'sales@harbor.example').status_code == 302
+    assert client.get('/api/racks').get_json() == []
+    client.post('/logout')
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    marked = client.post('/api/orders/1/status', json={'status': 'delivered'})
+    assert marked.status_code == 200, marked.get_json()
+    assert marked.get_json()['status'] == 'delivered'
+    assert load_racks()['5016']['status'] == 'returned'
+
+
+def test_mark_delivered_on_an_invoiced_packed_order(client):
+    from datetime import datetime, timezone
+    from storage import load_invoices
+    _users()
+    _made_packed_order()
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    before = client.get('/api/orders/1').get_json()
+    assert before['status'] == 'made'
+    assert before['status_label'] == 'Made'
+    assert before['pack_status_label'] == 'Packed'
+    assert before['packing_totals'] == {'ordered': 14, 'packed': 14, 'bo': 0}
+    rack = next(row for row in client.get('/api/racks').get_json() if row['number'] == '5016')
+    assert rack['status_label'] == 'Packed / allocated to customer'
+    billed = client.post('/api/orders/1/customer-invoice', json={
+        'invoice_customer': True, 'create_intercompany': False,
+    })
+    assert billed.status_code == 200, billed.get_json()
+    invoiced = billed.get_json()
+    assert invoiced['status'] == 'made'
+    assert invoiced['invoice_state'] == 'invoiced'
+    assert invoiced['invoice_state_label'] == 'Invoiced'
+    invoice_id = invoiced['invoice_id']
+    assert len(load_invoices()) == 1
+    delivered = client.post('/api/orders/1/status', json={'status': 'delivered'})
+    assert delivered.status_code == 200, delivered.get_json()
+    body = delivered.get_json()
+    assert body['status'] == 'delivered'
+    assert body['status_label'] == 'Delivered'
+    assert body['invoice_state'] == 'invoiced'
+    assert body['invoice_id'] == invoice_id
+    assert len(load_invoices()) == 1
+    assert any(
+        change.get('field') == 'status' and change.get('new') == 'Delivered'
+        for change in body['changelog'][-1]['changes']
+    )
+    listed = client.get('/api/orders').get_json()
+    shown = next(row for row in listed if row['id'] == 1)
+    assert shown['status'] == 'delivered'
+    assert shown['status_label'] == 'Delivered'
+    home = load_racks()['5016']
+    assert home['status'] == 'at_customer'
+    assert home['customer_id'] == 'harbor-glass'
+    assert home['since'] == datetime.now(timezone.utc).date().isoformat()
+    presented = next(row for row in client.get('/api/racks').get_json() if row['number'] == '5016')
+    assert presented['status_label'] == 'At customer'
+    assert presented['days'] == 0
+    assert presented['overdue'] is False
+    client.post('/logout')
+    assert login(client, 'sales@harbor.example').status_code == 302
+    portal = client.get('/orders')
+    assert portal.status_code == 200
+    own = client.get('/api/orders').get_json()
+    assert own[0]['id'] == 1
+    assert own[0]['status'] == 'delivered'
+    assert own[0]['status_label'] == 'Delivered'
+    detail = client.get('/api/orders/1').get_json()
+    assert detail['status_label'] == 'Delivered'
+    client.post('/logout')
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    created = client.post('/api/users', json={
+        'name': 'Dana Driver', 'email': 'dana@oraglass.us', 'role': 'driver',
+        'password': 'Validpass1', 'temporary': False,
+    })
+    assert created.status_code == 200, created.get_json()
+    client.post('/logout')
+    assert login(client, 'dana@oraglass.us').status_code == 302
+    ready = client.post('/api/racks/check', json={'text': '5016', 'already': []})
+    assert ready.get_json()['result'] == 'ok'
+    assert ready.get_json()['customer_name'] == 'Harbor Glass'
