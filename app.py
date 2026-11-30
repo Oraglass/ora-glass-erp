@@ -23,6 +23,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 import shipments
 from copy_notes import strip_copy_history
+from money_format import format_amount, format_money
 from billing import (
     CURRENCIES,
     NEXT_STATUS,
@@ -233,6 +234,7 @@ app.config.update(
     WTF_CSRF_TIME_LIMIT=None,
 )
 csrf = CSRFProtect(app)
+app.jinja_env.filters['amount'] = format_amount
 if trust_proxy():
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
@@ -3178,12 +3180,27 @@ def dismiss_stale_packed(order_id):
 @app.route('/api/settings/stale-packed-days', methods=['POST'])
 @admin_required
 def save_stale_packed_days():
-    data = json_body() or {}
+    """Save the packed-reminder threshold. The dashboard form posts here.
+
+    The number is stored in order_reminder_settings.json on DATA_DIR, the same
+    disk Render mounts at /data. A redeploy does not wipe that file. The
+    dashboard count and the daily check both read it back through threshold_days.
+    """
     import packed_reminders
-    saved, error = packed_reminders.save_threshold(data.get('days'))
+    if request.is_json:
+        raw = (json_body() or {}).get('days')
+    else:
+        raw = request.form.get('days')
+    saved, error = packed_reminders.save_threshold(raw)
+    if request.is_json:
+        if error:
+            return json_error(error, 400)
+        return jsonify({'days': saved, 'message': 'Saved'})
     if error:
-        return json_error(error, 400)
-    return jsonify({'days': saved})
+        flash(error, 'error')
+    else:
+        flash('Saved', 'success')
+    return redirect(url_for('dashboard'))
 
 
 @app.route('/orders/<int:order_id>')
@@ -9135,7 +9152,7 @@ def edit_order(order_id):
             check = coverage(probe, customer, load_orders(), load_invoices(), load_payments())
             if not check['can_send']:
                 return None, (
-                    f"This order is not covered. Shortfall {check['currency'].upper()} ${check['shortfall']:.2f}."
+                    f"This order is not covered. Shortfall {format_money(check['currency'], check['shortfall'])}."
                 )
         changes = diff_changes(order, updated)
         _stamp_log(updated, user, changes)
@@ -9577,9 +9594,9 @@ def set_order_status(order_id):
             check = coverage(order, customer, load_orders(), load_invoices(), load_payments())
             if not check['can_send']:
                 return None, (
-                    f"This order is not covered. Shortfall {check['currency'].upper()} ${check['shortfall']:.2f}. "
-                    f"Available credit ${check['available_credit']:.2f}, "
-                    f"prepayments on this order ${check['prepayments']:.2f}."
+                    f"This order is not covered. Shortfall {format_money(check['currency'], check['shortfall'])}. "
+                    f"Available credit {format_money(check['currency'], check['available_credit'])}, "
+                    f"prepayments on this order {format_money(check['currency'], check['prepayments'])}."
                 )
         updated = dict(order)
         updated['status'] = target
@@ -12050,7 +12067,7 @@ def apply_credit_note(note_id):
     })
     note['applications'] = applications
     audit = list(note.get('audit') or [])
-    audit.append(_audit(user, 'applied', f"{invoice.get('number') or invoice_id} ${amount:.2f}"))
+    audit.append(_audit(user, 'applied', f"{invoice.get('number') or invoice_id} ${format_amount(amount)}"))
     note['audit'] = audit
     for index, row in enumerate(invoices):
         if row.get('id') == note.get('id'):
@@ -12433,7 +12450,7 @@ def _move_invoice_allocations(original, replacement):
         save_payments(payments)
     if dropped > 0.009:
         return (
-            f'{dropped:.2f} of the payment was more than the new invoice total '
+            f'{format_amount(dropped)} of the payment was more than the new invoice total '
             'and was left as unallocated credit.'
         )
     return ''
@@ -15141,10 +15158,10 @@ def _payroll_pdf(stubs, start, end, summary):
             Paragraph(escape(stub.get('name') or ''), cell),
             Paragraph(escape(stub.get('regular_hours') or ''), cell),
             Paragraph(escape(stub.get('overtime_hours') or ''), cell),
-            Paragraph(escape(stub.get('regular_pay') or ''), cell),
-            Paragraph(escape(stub.get('overtime_pay') or ''), cell),
-            Paragraph(escape(stub.get('adjustment_total') or ''), cell),
-            Paragraph(escape(stub.get('gross_pay') or ''), cell),
+            Paragraph(escape(format_amount(stub.get('regular_pay')) if stub.get('regular_pay') not in (None, '') else ''), cell),
+            Paragraph(escape(format_amount(stub.get('overtime_pay')) if stub.get('overtime_pay') not in (None, '') else ''), cell),
+            Paragraph(escape(format_amount(stub.get('adjustment_total')) if stub.get('adjustment_total') not in (None, '') else ''), cell),
+            Paragraph(escape(format_amount(stub.get('gross_pay')) if stub.get('gross_pay') not in (None, '') else ''), cell),
         ])
     table = Table(table_data, colWidths=[1.7 * inch, 0.8 * inch, 0.7 * inch, 1.0 * inch, 0.9 * inch, 1.0 * inch, 1.0 * inch])
     table.setStyle(TableStyle([
@@ -15157,7 +15174,10 @@ def _payroll_pdf(stubs, start, end, summary):
     if not summary and stubs:
         stub = stubs[0]
         elements.append(Spacer(1, 10))
-        elements.append(Paragraph(f"Year-to-date gross: {escape(stub.get('ytd_gross') or '0.00')} {escape(stub.get('currency') or 'USD')}", small))
+        elements.append(Paragraph(
+            f"Year-to-date gross: {escape(format_amount(stub.get('ytd_gross') or 0))} {escape(stub.get('currency') or 'USD')}",
+            small,
+        ))
         for rate in stub.get('rates') or []:
             elements.append(Paragraph(
                 f"Rate {escape(rate.get('hourly_rate') or '')} {escape(rate.get('currency') or '')}: "

@@ -248,10 +248,10 @@ function esc(value) {
 function money(order, amount) {
   if (!PRICES || amount == null) return '';
   const currency = String((order && order.currency) || '').toUpperCase();
-  return esc(currency) + ' $' + Number(amount).toFixed(2);
+  return esc(formatMoney(currency, amount));
 }
 function moneyText(currency, amount) {
-  return String(currency || '').toUpperCase() + ' $' + Number(amount || 0).toFixed(2);
+  return formatMoney(currency, amount);
 }
 function orderNumber(order) {
   return order.number || order.id;
@@ -1303,7 +1303,7 @@ function renderLines() {
 }
 function renderCharges() {
   const box = document.getElementById('extra-charges');
-  box.innerHTML = (draft.extra_charges || []).map((charge, index) => '<div class="note">' + esc(charge.label) + ' · ' + Number(charge.amount).toFixed(2) + ' <button type="button" data-remove-charge="' + index + '">Remove</button></div>').join('');
+  box.innerHTML = (draft.extra_charges || []).map((charge, index) => '<div class="note">' + esc(charge.label) + ' · ' + formatAmount(charge.amount) + ' <button type="button" data-remove-charge="' + index + '">Remove</button></div>').join('');
 }
 function refreshPreview() {
   const subtotal = (draft.items || []).reduce((sum, item, index) => {
@@ -1322,10 +1322,10 @@ function refreshPreview() {
   if (amount < 0) amount = 0;
   const igu = Math.round((subtotal - amount) * 100) / 100;
   const extras = (draft.extra_charges || []).reduce((sum, charge) => sum + Number(charge.amount || 0), 0);
-  document.getElementById('igu-subtotal').textContent = subtotal.toFixed(2);
-  document.getElementById('discount-amount').textContent = '-' + amount.toFixed(2);
-  document.getElementById('igu-total').textContent = igu.toFixed(2);
-  document.getElementById('grand-total').textContent = (igu + extras).toFixed(2);
+  document.getElementById('igu-subtotal').textContent = formatAmount(subtotal);
+  document.getElementById('discount-amount').textContent = formatAmount(-amount);
+  document.getElementById('igu-total').textContent = formatAmount(igu);
+  document.getElementById('grand-total').textContent = formatAmount(igu + extras);
 }
 function collectItems() {
   const glass = (draft.items || []).filter(item => item.kind !== 'irregular_surcharge');

@@ -356,7 +356,7 @@ function renderAccounts(customer) {
   }
   panel.hidden = false;
   const rows = customer.accounts || [];
-  body.innerHTML = rows.map(row => '<tr><td>' + esc(row.label) + '</td><td>' + esc(String(row.currency || '').toUpperCase()) + '</td><td>' + (row.gst ? 'GST' : 'No GST') + '</td><td>' + esc(String(row.currency || '').toUpperCase()) + ' $' + Number(row.balance || 0).toFixed(2) + '</td><td>' + esc(row.qbo_id || 'Not linked') + '</td></tr>').join('');
+  body.innerHTML = rows.map(row => '<tr><td>' + esc(row.label) + '</td><td>' + esc(String(row.currency || '').toUpperCase()) + '</td><td>' + (row.gst ? 'GST' : 'No GST') + '</td><td>' + esc(formatMoney(row.currency, row.balance)) + '</td><td>' + esc(row.qbo_id || 'Not linked') + '</td></tr>').join('');
   add.hidden = rows.some(row => row.entity === 'ca');
   add.dataset.id = customer.id;
 }

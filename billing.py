@@ -436,12 +436,14 @@ def conversion_allowed(total, customer, currency, orders, invoices, payments):
 
 
 def credit_message(check):
-    currency = str(check.get('currency') or 'usd').upper()
+    from money_format import format_money
+    currency = check.get('currency') or 'usd'
     return (
-        f"This order total of {currency} ${check['order_total']:.2f} exceeds available credit of "
-        f"{currency} ${check['room']:.2f} "
-        f"(credit limit ${check['credit_limit']:.2f}, open receivables ${check['open_receivables']:.2f}, "
-        f"unallocated payments ${check['unallocated_payments']:.2f})."
+        f"This order total of {format_money(currency, check['order_total'])} exceeds available credit of "
+        f"{format_money(currency, check['room'])} "
+        f"(credit limit {format_money(currency, check['credit_limit'])}, "
+        f"open receivables {format_money(currency, check['open_receivables'])}, "
+        f"unallocated payments {format_money(currency, check['unallocated_payments'])})."
     )
 
 

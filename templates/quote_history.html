@@ -158,8 +158,8 @@ function fileIsDwg(file) {
 }
 function chargeText(count) {
   if (!count) return 'A .dwg file has no drawing-creation charge.';
-  const each = Number(DWG_RATE).toFixed(2);
-  const total = (count * Number(DWG_RATE)).toFixed(2);
+  const each = formatAmount(DWG_RATE);
+  const total = formatAmount(count * Number(DWG_RATE));
   return 'DWG drawing creation: ' + count + ' × $' + each + ' = $' + total + '. This charge is added because the file is not a .dwg, and it is included before the order is confirmed.';
 }
 function drawingMarkup(quote) {
@@ -258,7 +258,7 @@ function renderQuotes(rows) {
       || (quote.tax_label ? '<div class="note">' + esc(quote.tax_label) + '</div>' : '');
     const pieces = glassPieceCount(quote.items).pieces;
     const byAdmin = quote.by_admin ? ' <span class="by-admin" style="display:inline-block;background:#9f1830;color:#fff;border-radius:8px;padding:1px 6px;font-size:11px;white-space:nowrap">by admin</span>' : '';
-    return '<tr><td>' + esc(quoteNumber(quote)) + '</td><td>' + esc(quote.date) + '</td><td>' + esc(quote.time || '-') + '</td><td>' + esc(quote.user) + byAdmin + '</td><td>' + esc(quote.company || 'ORA') + '</td><td>' + esc(quote.project || '-') + '</td><td>' + esc(productLabel(quote)) + drawingNote + taxNote + '</td><td class="num" id="quote-pcs-' + esc(quote.id) + '">' + esc(pieces) + '</td><td>' + esc(String(quote.currency || '').toUpperCase()) + '</td><td>$' + total.toFixed(2) + '</td><td>' + esc(quote.type) + '</td><td>' + status + '</td><td>' + action + '</td></tr>';
+    return '<tr><td>' + esc(quoteNumber(quote)) + '</td><td>' + esc(quote.date) + '</td><td>' + esc(quote.time || '-') + '</td><td>' + esc(quote.user) + byAdmin + '</td><td>' + esc(quote.company || 'ORA') + '</td><td>' + esc(quote.project || '-') + '</td><td>' + esc(productLabel(quote)) + drawingNote + taxNote + '</td><td class="num" id="quote-pcs-' + esc(quote.id) + '">' + esc(pieces) + '</td><td>' + esc(String(quote.currency || '').toUpperCase()) + '</td><td>$' + formatAmount(total) + '</td><td>' + esc(quote.type) + '</td><td>' + status + '</td><td>' + action + '</td></tr>';
   }).join('');
 }
 function fillUsers(rows) {
@@ -489,11 +489,11 @@ function showQuoteDetail(quote) {
     const file = item.source_filename ? '<br><span class="note">' + esc(item.source_filename) + '</span>' : '';
     const sizeMatch = String(item.size_label || '').match(/^(.*) in \((.*) mm\)$/);
     const size = sizeMatch ? '<br><span class="size-imperial">' + esc(sizeMatch[1] + ' in') + '</span><span class="size-metric">' + esc(sizeMatch[2] + ' mm') + '</span>' : (item.size_label ? '<br><span class="note">' + esc(item.size_label) + '</span>' : '');
-    return '<tr><td>' + esc(number) + '</td><td>' + esc(item.name) + (item.remarks ? '<br><span class="note">' + esc(item.remarks) + '</span>' : '') + size + file + '</td><td>' + esc(item.floor || item.mark || '') + '</td><td>' + esc(item.pcs) + '</td><td>$' + Number(item.total || item.price || 0).toFixed(2) + '</td></tr>';
+    return '<tr><td>' + esc(number) + '</td><td>' + esc(item.name) + (item.remarks ? '<br><span class="note">' + esc(item.remarks) + '</span>' : '') + size + file + '</td><td>' + esc(item.floor || item.mark || '') + '</td><td>' + esc(item.pcs) + '</td><td>$' + formatAmount(item.total || item.price || 0) + '</td></tr>';
   }).join('');
-  const extras = (quote.extra_charges || []).map(charge => '<li>' + esc(charge.label) + ' $' + Number(charge.amount || 0).toFixed(2) + '</li>').join('');
+  const extras = (quote.extra_charges || []).map(charge => '<li>' + esc(charge.label) + ' $' + formatAmount(charge.amount || 0) + '</li>').join('');
   const tax = (quote.tax_lines || []).length
-    ? (quote.tax_lines || []).map(line => '<p class="note">' + esc(line.name) + ' ' + esc(line.rate) + '%: $' + Number(line.amount || 0).toFixed(2) + '</p>').join('')
+    ? (quote.tax_lines || []).map(line => '<p class="note">' + esc(line.name) + ' ' + esc(line.rate) + '%: $' + formatAmount(line.amount || 0) + '</p>').join('')
     : (quote.tax_label ? '<p class="note">Tax: ' + esc(quote.tax_label) + '</p>' : '');
   {% if show_fx_rate %}
   const rateNote = quote.fx_rate ? '<p class="note">USD/CAD ' + esc(quote.fx_rate) + '</p>' : '';
@@ -520,7 +520,7 @@ function showQuoteDetail(quote) {
     + '<p class="note" id="quote-piece-summary">' + pieceSummary(quote.items) + '</p>'
     + '<table><thead><tr><th>#</th><th>Line</th><th>Floor</th><th>Qty</th><th>Amount</th></tr></thead><tbody>' + lines + '</tbody></table>'
     + appendImportMarkup(quote)
-    + (Number(quote.additional_discount_amount) ? '<p style="margin-top:8px;font-weight:600">Additional discount (' + esc(quote.additional_discount_percent) + '%)  -$' + Number(quote.additional_discount_amount).toFixed(2) + '</p>' : '')
+    + (Number(quote.additional_discount_amount) ? '<p style="margin-top:8px;font-weight:600">Additional discount (' + esc(quote.additional_discount_percent) + '%)  -$' + formatAmount(quote.additional_discount_amount) + '</p>' : '')
     + (typeof internalPriceNote === 'function' ? internalPriceNote(quote) : '')
     + (extras ? '<p class="help">Extras</p><ul>' + extras + '</ul>' : '')
     + '<p style="margin-top:10px"><button type="button" class="copy-btn" data-action="copy" data-id="' + esc(quote.id) + '" style="background:#C41E3A;color:white;border:none;padding:8px 14px;border-radius:4px;cursor:pointer">Copy quote</button></p>';

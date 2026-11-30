@@ -56,7 +56,7 @@
     return '<option value=""></option>' + (names || []).map(name => '<option value="' + esc(name) + '"' + (name === selected ? ' selected' : '') + '>' + esc(name) + '</option>').join('');
   }
   function money(value) {
-    return value == null || value === '' ? '' : Number(value).toFixed(2);
+    return value == null || value === '' ? '' : formatAmount(value);
   }
   function warningList(items) {
     if (!items || !items.length) return '';

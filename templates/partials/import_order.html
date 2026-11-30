@@ -153,7 +153,7 @@
     document.getElementById('import-unit').textContent = lines.length ? ('Sizes were read as ' + unit + ' and converted to inches. Edit a line if the read is wrong. Prices use your tier.') : '';
     body.innerHTML = lines.map((line, index) => {
       const bad = (line.errors || []).length ? ' class="line-bad"' : '';
-      const price = line.total == null ? '' : (currency().toUpperCase() + ' $' + Number(line.total).toFixed(2));
+      const price = line.total == null ? '' : formatMoney(currency(), line.total);
       const igu = !!line.igu;
       const panes = Number(line.panes || (line.lites || []).length || 2);
       const glassCell = igu
