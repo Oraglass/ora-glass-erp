@@ -18,6 +18,26 @@
 </style>
 <meta name="csrf-token" content="{{ csrf_token() }}">
 <script>
+function formatAmount(value) {
+  var number = Number(String(value == null ? '' : value).replace(/,/g, ''));
+  if (!isFinite(number)) number = 0;
+  var sign = number < 0 ? '-' : '';
+  var parts = Math.abs(number).toFixed(2).split('.');
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return sign + parts.join('.');
+}
+function formatMoney(currency, amount) {
+  var text = formatAmount(amount);
+  var code = String(currency || '').toUpperCase();
+  if (text.charAt(0) === '-') return code + ' -$' + text.slice(1);
+  return code + ' $' + text;
+}
+function parseAmount(value) {
+  var number = parseFloat(String(value == null ? '' : value).replace(/,/g, ''));
+  return isFinite(number) ? number : 0;
+}
+</script>
+<script>
 (function () {
   var meta = document.querySelector('meta[name="csrf-token"]');
   if (!meta || !window.fetch || window.fetch.__oraCsrf) return;

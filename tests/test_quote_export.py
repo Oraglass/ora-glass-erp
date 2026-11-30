@@ -45,9 +45,9 @@ def test_size_pdf_total_matches_line_totals_in_both_currencies(client):
     wrong = '3042.75'
     for currency in ('cad', 'usd'):
         text = export(client, lines, currency)
-        assert b'2123.39' in text
+        assert b'2,123.39' in text
         assert b'50.00' in text
-        assert b'2173.39' in text
+        assert b'2,173.39' in text
         assert wrong.encode() not in text
         assert b'QTY' in text
         assert b'Total SQ/FT' in text
@@ -109,7 +109,7 @@ def test_quote_history_reexport_uses_stored_line_totals(client):
     assert saved.status_code == 200
     stored = next(quote for quote in client.get('/api/quotes').get_json() if quote['project'] == 'Nistook')
     text = export(client, stored['items'], stored['currency'], stored['project'])
-    assert b'2123.39' in text
+    assert b'2,123.39' in text
     assert b'2972.75' not in text
     assert b'2692 x 2687 mm' in text
 

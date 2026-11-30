@@ -166,7 +166,7 @@ function render() {
   document.getElementById('rounding').value = settings.rounding || 'none';
   document.getElementById('grace').value = settings.grace_minutes || 0;
   document.getElementById('period-title').textContent = 'Pay period ' + payload.period_start + ' to ' + payload.period_end;
-  document.getElementById('period-total').textContent = 'Gross pay (before taxes): ' + (payload.gross_total || '0.00');
+  document.getElementById('period-total').textContent = 'Gross pay (before taxes): ' + formatAmount(payload.gross_total || 0);
   document.getElementById('csv-link').href = '/api/payroll/summary.csv?start=' + encodeURIComponent(payload.period_start);
   document.getElementById('pdf-link').href = '/api/payroll/summary.pdf?start=' + encodeURIComponent(payload.period_start);
   const names = {};
@@ -187,13 +187,14 @@ function render() {
   const assigned = ((payload.assignments || {})[worker] || []).slice().sort((a, b) => a.effective_from < b.effective_from ? 1 : -1);
   document.getElementById('assignment-history').textContent = assigned.length ? assigned.map(row => row.effective_from + '  ' + shiftName(row.shift_id)).join('   ·   ') : 'No shift assignment yet.';
   if (assigned[0]) document.getElementById('assign-shift').value = assigned[0].shift_id || '';
-  document.getElementById('stub-rows').innerHTML = (payload.stubs || []).map(stub => '<tr><td>' + esc(stub.name) + '</td><td>' + esc(stub.regular_hours) + '</td><td>' + esc(stub.overtime_hours) + '</td><td>' + esc(stub.regular_pay) + '</td><td>' + esc(stub.overtime_pay) + '</td><td>' + esc(stub.adjustment_total) + '</td><td>' + esc(stub.gross_pay || '') + '</td><td>' + esc(stub.ytd_gross || '') + '</td><td>' + esc(stub.status) + '</td></tr>').join('') || '<tr><td colspan="9">No workers</td></tr>';
+  function pay(value) { return value == null || value === '' ? '' : formatAmount(value); }
+  document.getElementById('stub-rows').innerHTML = (payload.stubs || []).map(stub => '<tr><td>' + esc(stub.name) + '</td><td>' + esc(stub.regular_hours) + '</td><td>' + esc(stub.overtime_hours) + '</td><td>' + esc(pay(stub.regular_pay)) + '</td><td>' + esc(pay(stub.overtime_pay)) + '</td><td>' + esc(pay(stub.adjustment_total)) + '</td><td>' + esc(pay(stub.gross_pay)) + '</td><td>' + esc(pay(stub.ytd_gross)) + '</td><td>' + esc(stub.status) + '</td></tr>').join('') || '<tr><td colspan="9">No workers</td></tr>';
   const stub = (payload.stubs || []).find(row => row.worker === worker);
   const lines = [];
   if (stub) {
-    (stub.rates || []).forEach(rate => lines.push(rate.hourly_rate + ' ' + rate.currency + '/h · regular ' + rate.regular_hours + ' h ' + rate.regular_pay + ' · OT ' + rate.overtime_hours + ' h ' + rate.overtime_pay));
-    (stub.adjustments || []).forEach(row => lines.push(row.kind + ' ' + row.amount + ' — ' + row.reason));
-    lines.push('Gross pay (before taxes): ' + (stub.gross_pay || '—') + '    YTD gross: ' + (stub.ytd_gross || '—') + '    ' + stub.status);
+    (stub.rates || []).forEach(rate => lines.push(formatAmount(rate.hourly_rate) + ' ' + rate.currency + '/h · regular ' + rate.regular_hours + ' h ' + pay(rate.regular_pay) + ' · OT ' + rate.overtime_hours + ' h ' + pay(rate.overtime_pay)));
+    (stub.adjustments || []).forEach(row => lines.push(row.kind + ' ' + pay(row.amount) + ' — ' + row.reason));
+    lines.push('Gross pay (before taxes): ' + (stub.gross_pay == null || stub.gross_pay === '' ? '—' : formatAmount(stub.gross_pay)) + '    YTD gross: ' + (stub.ytd_gross == null || stub.ytd_gross === '' ? '—' : formatAmount(stub.ytd_gross)) + '    ' + stub.status);
   }
   document.getElementById('stub-detail').textContent = lines.join('   |   ') || 'Select a worker.';
   document.getElementById('stub-pdf').href = '/api/payroll/paystub.pdf?worker=' + encodeURIComponent(worker) + '&start=' + encodeURIComponent(payload.period_start);
