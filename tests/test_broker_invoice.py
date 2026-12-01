@@ -53,7 +53,12 @@ def _truck_orders():
             'currency': 'usd',
             'invoice_id': 54,
             'total': 1000,
-            'items': [{'name': 'IGU', 'pcs': 4, 'total': 1000, 'item_type': 'igu'}],
+            'items': [{'name': 'IGU', 'pcs': 4, 'total': 1000, 'item_type': 'igu', 'serial': 1}],
+            'packing_lists': [
+                {'id': 1, 'current': True, 'rack': '5016', 'lines': [{'serial': 1, 'qty': 2}]},
+                {'id': 2, 'current': True, 'rack': '5017', 'lines': [{'serial': 1, 'qty': 1}]},
+                {'id': 3, 'current': True, 'rack': '5018', 'lines': [{'serial': 1, 'qty': 1}]},
+            ],
             'shipments': [{
                 'id': 1, 'number': 'D261014001', 'date': '2026-11-15', 'truck_plate': 'TRK-9',
                 'rack': '5016', 'weight': '800', 'lines': [], 'status': 'shipped',
@@ -114,23 +119,27 @@ def test_broker_invoice_is_a_pdf_and_does_not_touch_receivables(client, monkeypa
     assert body['issuer'] == 'us'
     assert body['company'] == 'Ora Glass (Canada) Inc'
     assert body['balance'] == 1050
-    names = [line['item_name'] for line in body['lines']]
-    assert names == [
-        'Insulated Glass Units - USA Origin',
-        'Insulated Glass Units',
-        'Services',
-    ]
-    glass = body['lines'][0]
+    by_rack = {line['rack']: line for line in body['lines']}
+    assert set(by_rack) == {'5016', '5017', '5018', '2002'}
+    assert by_rack['5016']['amount'] == 500
+    assert by_rack['5017']['amount'] == 250
+    assert by_rack['5018']['amount'] == 250
+    assert by_rack['2002']['amount'] == 50
+    assert sum(line['amount'] for line in body['lines']) == 1050
+    glass = by_rack['5016']
     assert glass['qty'] == 1
-    assert glass['amount'] == 1000
+    assert glass['item_name'] == 'Insulated Glass Units - USA Origin'
+    assert 'Open Windows Inc' in glass['description']
     assert 'AF16.0231.ALX.Alex.Dave' in glass['description']
     assert 'D261014001' in glass['description']
     assert 'HTS 7008.00.00.00' in glass['description']
     assert 'Origin: USA' in glass['description']
-    assert 'Origin: CUSMA' in body['lines'][1]['description']
+    assert 'Rack 5016' in glass['description']
+    assert by_rack['2002']['item_name'] == 'Insulated Glass Units'
+    assert 'Origin: CUSMA' in by_rack['2002']['description']
     assert '5016' in body['customer_note']
     assert '2002' in body['customer_note']
-    assert '2 RACKS, 1,250.00 lbs' in body['customer_note']
+    assert '4 RACKS, 1,250.00 lbs' in body['customer_note']
     stored = load_invoices()
     assert len(stored) == 1
     assert stored[0]['customer_id'] != 'open-windows'
@@ -159,10 +168,12 @@ def test_broker_invoice_is_a_pdf_and_does_not_touch_receivables(client, monkeypa
     assert b'IGU subtotal' in text or b'IGU' in text
     posts = [json.loads(call[2]) for call in fake.posts('/invoice')]
     assert posts, [call[1] for call in fake.calls]
-    glass_line = next(row for row in posts[-1]['Line'] if row.get('Amount') == 1000)
+    glass_line = next(row for row in posts[-1]['Line'] if row.get('Amount') == 500)
     assert glass_line['SalesItemLineDetail']['Qty'] == 1
-    assert glass_line['SalesItemLineDetail']['UnitPrice'] == 1000
+    assert glass_line['SalesItemLineDetail']['UnitPrice'] == 500
     assert glass_line['SalesItemLineDetail']['ItemRef']['name'] == 'Insulated Glass Units - USA Origin'
+    assert 'Rack 5016' in glass_line['Description']
+    assert sum(row.get('Amount') or 0 for row in posts[-1]['Line']) == 1050
     assert '5016' in (posts[-1].get('PrivateNote') or '')
     assert load_orders()[0]['invoice_id'] == 54
     quickbooks.TRANSPORT = None

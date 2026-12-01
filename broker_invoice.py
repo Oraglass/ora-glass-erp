@@ -152,6 +152,180 @@ def intercompany_block(order):
     return None
 
 
+def _split_exact(total, weights):
+    """Split a money total by weights. The parts add back to the total exactly."""
+    total = money(total)
+    clean = [max(float(weight or 0), 0) for weight in weights]
+    if not clean:
+        return []
+    base = sum(clean)
+    if base <= 0:
+        parts = [0.0 for _ in clean]
+        parts[0] = total
+        return parts
+    parts = [money(total * weight / base) for weight in clean]
+    drift = money(total - sum(parts))
+    parts[-1] = money(parts[-1] + drift)
+    return parts
+
+
+def _serial_index(order):
+    from documents import item_type
+    mapping = {}
+    try:
+        import packing
+        for row in packing.serial_catalog(order) or []:
+            mapping[int(row['serial'])] = row['index']
+    except (TypeError, ValueError, ImportError):
+        mapping = {}
+    if mapping:
+        return mapping
+    serial = 1
+    for index, item in enumerate((order or {}).get('items') or []):
+        if not isinstance(item, dict) or item_type(item) != 'igu':
+            continue
+        mapping[serial] = index
+        if item.get('serial') not in (None, ''):
+            try:
+                mapping[int(item.get('serial'))] = index
+            except (TypeError, ValueError):
+                pass
+        serial += 1
+    return mapping
+
+
+def _rack_order(order, shipments):
+    racks = []
+    for entry in (order or {}).get('packing_lists') or []:
+        if not entry.get('current', True):
+            continue
+        for rack in _racks_from_text(entry.get('rack')) or list(entry.get('racks') or []):
+            if rack not in racks:
+                racks.append(rack)
+    for shipment in shipments or []:
+        for rack in _shipment_racks(order, shipment):
+            if rack not in racks:
+                racks.append(rack)
+    return racks or ['']
+
+
+def _packed_weights(order, racks):
+    """Pieces of each order line packed on each rack. Missing pieces stay on the first rack."""
+    from documents import item_type
+    serial_map = _serial_index(order)
+    packed = {(rack, index): 0 for rack in racks for index in range(len(order.get('items') or []))}
+    for entry in (order or {}).get('packing_lists') or []:
+        if not entry.get('current', True):
+            continue
+        names = _racks_from_text(entry.get('rack')) or [str(rack).strip() for rack in (entry.get('racks') or []) if str(rack).strip()]
+        if not names:
+            continue
+        rack = names[0]
+        if rack not in racks:
+            continue
+        for line in entry.get('lines') or []:
+            try:
+                serial = int(line.get('serial'))
+                qty = int(line.get('qty') or 0)
+            except (TypeError, ValueError):
+                continue
+            index = serial_map.get(serial)
+            if index is None or qty <= 0:
+                continue
+            packed[(rack, index)] = packed.get((rack, index), 0) + qty
+    weights = {}
+    for index, item in enumerate(order.get('items') or []):
+        if not isinstance(item, dict) or item_type(item) != 'igu':
+            continue
+        try:
+            pieces = int(item.get('pcs') or item.get('qty') or 0)
+        except (TypeError, ValueError):
+            pieces = 0
+        shares = [packed.get((rack, index), 0) for rack in racks]
+        short = max(pieces, sum(shares)) - sum(shares)
+        if short and racks:
+            shares[0] += short
+        if sum(shares) <= 0:
+            shares = [1] + [0] * (len(racks) - 1)
+        weights[index] = shares
+    return weights, serial_map
+
+
+def _service_weights(item, racks, weights, serial_map):
+    serial = item.get('serial')
+    if serial in (None, ''):
+        serial = item.get('source_serial')
+    try:
+        index = serial_map.get(int(serial)) if serial not in (None, '') else None
+    except (TypeError, ValueError):
+        index = None
+    if index is not None and weights.get(index):
+        return weights[index]
+    return [1] + [0] * (len(racks) - 1)
+
+
+def rack_lines(order, shipments, origin):
+    """One customs line per rack. The lines add up to the order's transfer amount."""
+    from documents import item_type as classify
+    racks = _rack_order(order, shipments)
+    weights, serial_map = _packed_weights(order, racks)
+    buckets = [0.0 for _ in racks]
+    for index, item in enumerate(order.get('items') or []):
+        if not isinstance(item, dict) or classify(item) != 'igu':
+            continue
+        parts = _split_exact(item.get('total'), weights.get(index) or [1])
+        for slot, part in enumerate(parts):
+            buckets[slot] = money(buckets[slot] + part)
+    probe = {'items': order.get('items') or [], 'extra_charges': order.get('extra_charges') or []}
+    _igu, services = split_invoice_lines(probe)
+    for item in services:
+        parts = _split_exact(item.get('total'), _service_weights(item, racks, weights, serial_map))
+        for slot, part in enumerate(parts):
+            buckets[slot] = money(buckets[slot] + part)
+    glass, service = transfer_amounts(order)
+    target = money(glass + service)
+    drift = money(target - sum(buckets))
+    if buckets:
+        buckets[0] = money(buckets[0] + drift)
+    numbers = []
+    for shipment in shipments or []:
+        if shipment.get('number'):
+            numbers.append(shipment.get('number'))
+    if not numbers and order.get('number'):
+        numbers.append(order.get('number'))
+    elif not numbers and order.get('id') not in (None, ''):
+        numbers.append(str(order.get('id')))
+    lines = []
+    company = order.get('company') or ''
+    project = order.get('project') or ''
+    for rack, amount in zip(racks, buckets):
+        amount = money(amount)
+        if amount == 0 and target != 0:
+            continue
+        description = '\n'.join(row for row in [
+            f'Rack {rack}' if rack else 'Rack',
+            ' · '.join(part for part in [company, project] if part),
+            ','.join(_numbers(numbers)),
+            HTS,
+            f'Origin: {origin_label(origin)}',
+        ] if row)
+        lines.append({
+            'order_id': order.get('id'),
+            'customer_id': order.get('customer_id') or '',
+            'company': company,
+            'project': project,
+            'rack': rack,
+            'delivery_numbers': _numbers(numbers),
+            'origin': origin,
+            'item_type': 'igu',
+            'item_name': glass_item_name(origin),
+            'qty': 1,
+            'amount': amount,
+            'description': description,
+        })
+    return lines
+
+
 def _line(order, shipment, origin, kind, amount):
     numbers = []
     if shipment and shipment.get('number'):
@@ -275,34 +449,26 @@ def build_broker_invoice(orders, customers, selections, user):
     lines = []
     racks = []
     weights = []
-    seen_orders = set()
+    by_order = {}
     for order, shipment in chosen:
-        order_id = order.get('id')
-        origin = str(origins.get(str(order_id)) or origins.get(order_id) or order_origin(order)).strip().lower()
-        origin = 'cusma' if origin == 'cusma' else 'usa'
-        order['origin'] = origin
-        if order_id not in seen_orders:
-            glass, service = transfer_amounts(order)
-            if glass > 0:
-                lines.append(_line(order, shipment, origin, 'igu', glass))
-            if service > 0:
-                lines.append(_line(order, shipment, origin, 'service', service))
-            seen_orders.add(order_id)
-        else:
-            for line in lines:
-                if line.get('order_id') == order_id and shipment.get('number'):
-                    if shipment.get('number') not in line['delivery_numbers']:
-                        line['delivery_numbers'].append(shipment.get('number'))
-                        if line.get('item_type') == 'service':
-                            line['description'] = _line(order, {'number': ','.join(line['delivery_numbers'])}, origin, 'service', line['amount'])['description']
-                        else:
-                            line['description'] = line_description(line.get('project'), line['delivery_numbers'], line.get('origin'))
+        by_order.setdefault(order.get('id'), {'order': order, 'shipments': []})
+        by_order[order.get('id')]['shipments'].append(shipment)
         for rack in _shipment_racks(order, shipment):
             if rack not in racks:
                 racks.append(rack)
         pounds = _shipment_weight(order, shipment)
         if pounds:
             weights.append(pounds)
+    for bucket in by_order.values():
+        order = bucket['order']
+        origin = str(origins.get(str(order.get('id'))) or origins.get(order.get('id')) or order_origin(order)).strip().lower()
+        origin = 'cusma' if origin == 'cusma' else 'usa'
+        order['origin'] = origin
+        lines.extend(rack_lines(order, bucket['shipments'], origin))
+    for line in lines:
+        rack = line.get('rack')
+        if rack and rack not in racks:
+            racks.append(rack)
     if not lines:
         return None, 'Those orders have no amount to put on a broker invoice.'
     if 'weight' in selections and str(selections.get('weight') or '').strip() == '':
