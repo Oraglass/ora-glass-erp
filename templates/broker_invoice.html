@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ORA Glass ERP - Combined intercompany invoice</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',Arial,sans-serif;background:#f5f5f5}
+.container{max-width:900px;margin:20px auto;padding:0 20px}
+.card{background:#fff;border-radius:8px;padding:16px 20px;margin-bottom:12px}
+.note{font-size:13px;color:#555;line-height:1.5}
+label{display:block;font-size:13px;color:#333;margin-top:12px}
+select,input{margin-top:4px;padding:8px;border:1px solid #ddd;border-radius:4px;font-size:14px}
+.btn{background:#C41E3A;color:#fff;border:0;padding:10px 14px;border-radius:4px;font-size:14px;margin-top:16px;cursor:pointer}
+.choice{display:flex;gap:8px;align-items:flex-start;margin-top:8px}
+.choice input{margin-top:3px}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+th,td{text-align:left;padding:6px;border-bottom:1px solid #eee}
+.num{text-align:right}
+.error{color:#9f1239;font-weight:700}
+</style>
+</head>
+<body>
+{% set show_back = true %}
+{% include 'partials/header.html' %}
+<div class="container">
+<h2 style="color:#333">Combined intercompany invoice</h2>
+<p class="note">Ora Glass Inc bills Ora Glass (Canada) Inc for the ticked orders. Customer invoices and balances are not changed.</p>
+<div class="card">
+<label>Truck
+<select id="truck" aria-label="Truck"></select>
+</label>
+<div id="orders"></div>
+<label>Weight in pounds
+<input id="weight" aria-label="Weight" placeholder="Leave blank to use the shipment weight">
+</label>
+<p class="note" id="weight-note"></p>
+<button type="button" class="btn" id="create">Issue combined intercompany invoice</button>
+<p class="note" id="result"></p>
+</div>
+</div>
+<script>
+function esc(value) {
+  return String(value == null ? '' : value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function money(amount) {
+  return formatMoney('USD', amount);
+}
+let trucks = [];
+function selectedTruck() {
+  return trucks[Number(document.getElementById('truck').value)] || null;
+}
+function renderOrders() {
+  const truck = selectedTruck();
+  const box = document.getElementById('orders');
+  if (!truck) { box.innerHTML = '<p class="note">No truck selected.</p>'; return; }
+  box.innerHTML = '<table><thead><tr><th></th><th>Order</th><th>Customer</th><th>Project</th><th>Origin</th><th class="num">Total</th></tr></thead><tbody>'
+    + truck.orders.map(order => '<tr><td><input type="checkbox" data-order="' + esc(order.id) + '" checked></td><td>' + esc(order.id) + '</td><td>' + esc(order.company) + '</td><td>' + esc(order.project) + '</td><td><select data-origin="' + esc(order.id) + '" aria-label="Origin for order ' + esc(order.id) + '"><option value="usa"' + (order.origin === 'cusma' ? '' : ' selected') + '>USA</option><option value="cusma"' + (order.origin === 'cusma' ? ' selected' : '') + '>CUSMA</option></select></td><td class="num">' + esc(money(order.total)) + '</td></tr>').join('')
+    + '</tbody></table>';
+  document.getElementById('weight-note').textContent = 'Racks on this truck: ' + (truck.racks || []).join(', ');
+}
+function renderTrucks() {
+  const select = document.getElementById('truck');
+  select.innerHTML = trucks.map((truck, index) => '<option value="' + index + '">' + esc(truck.truck_plate || 'No plate') + ' · ' + esc(truck.date || '') + '</option>').join('');
+  renderOrders();
+}
+document.getElementById('truck').addEventListener('change', renderOrders);
+document.getElementById('create').addEventListener('click', async () => {
+  const truck = selectedTruck();
+  const result = document.getElementById('result');
+  if (!truck) { result.textContent = 'Choose a truck.'; result.className = 'note error'; return; }
+  const orderIds = Array.from(document.querySelectorAll('[data-order]:checked')).map(box => Number(box.getAttribute('data-order')));
+  const origins = {};
+  document.querySelectorAll('[data-origin]').forEach(select => { origins[select.getAttribute('data-origin')] = select.value; });
+  if (!confirm('Issue one invoice from Ora Glass Inc to Ora Glass (Canada) Inc for these orders and send it to US QuickBooks? Customer invoices are not changed.')) return;
+  const res = await fetch('/api/shipments/broker', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      truck_plate: truck.truck_plate,
+      date: truck.date,
+      order_ids: orderIds,
+      origins: origins,
+      weight: document.getElementById('weight').value,
+      confirm_qbo: true
+    })
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) { result.textContent = body.error || 'Could not create the broker invoice.'; result.className = 'note error'; return; }
+  result.className = 'note';
+  result.innerHTML = 'Created ' + esc(body.number) + ' for ' + esc(money(body.total)) + '. <a href="' + esc(body.pdf_url) + '">Download PDF</a>'
+    + (body.qbo_id ? ' Sent to QuickBooks ' + esc(body.qbo_id) + '.' : '')
+    + (body.qbo_error ? ' QuickBooks: ' + esc(body.qbo_error) : '');
+});
+fetch('/api/shipments/broker/trucks').then(res => res.json()).then(rows => { trucks = rows || []; renderTrucks(); });
+</script>
+</body>
+</html>

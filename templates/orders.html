@@ -140,8 +140,10 @@ details.section > summary h3{display:inline}
 <option value="invoiced">Invoiced</option>
 </select>
 <button type="button" class="btn" id="order-filter">Filter</button>
+{% if staff_view %}<button type="button" class="btn" id="combined-intercompany">Combined intercompany invoice</button>{% endif %}
 </div>
 {% if staff_view %}
+<p class="note">Combined intercompany invoice: Ora Glass Inc bills Ora Glass (Canada) Inc for the ticked orders. Customer invoices are not changed.</p>
 <form id="packing-upload" style="margin:8px 0 16px">
 <h3 style="color:#333;font-size:16px">Packing lists</h3>
 <p class="note">Upload production packing lists (PDF, Excel, or CSV). Pieces are matched by production serial number and quantity. A different IGU spec does not block the upload. Uploading the same packing list or rack again replaces that rack.</p>
@@ -379,7 +381,7 @@ function render(orders) {
   const columns = PRICES ? 12 : 10;
   const workload = document.getElementById('order-workload');
   if (workload) workload.textContent = workloadSummary(orders);
-  head.innerHTML = '<th>Order</th><th>Quote</th><th>Customer</th><th>Project</th><th>Status</th><th class="num">Pcs</th><th class="num">Sq ft</th><th>Invoice</th><th>Approved</th>' + (PRICES ? '<th>Tier</th><th class="num">Total</th>' : '') + '<th></th>';
+  head.innerHTML = (STAFF ? '<th></th>' : '') + '<th>Order</th><th>Quote</th><th>Customer</th><th>Project</th><th>Status</th><th class="num">Pcs</th><th class="num">Sq ft</th><th>Invoice</th><th>Approved</th>' + (PRICES ? '<th>Tier</th><th class="num">Total</th>' : '') + '<th></th>';
   const body = document.getElementById('order-list');
   if (!orders.length) {
     body.innerHTML = '<tr><td colspan="' + columns + '" style="color:#666">No production orders</td></tr>';
@@ -392,7 +394,8 @@ function render(orders) {
     const when = order.approved_at_display || order.approved_at || '';
     const count = glassPieceCount(order.items);
     const byAdmin = order.by_admin ? ' <span class="by-admin" style="display:inline-block;background:#9f1830;color:#fff;border-radius:8px;padding:1px 6px;font-size:11px;white-space:nowrap">by admin</span>' : '';
-    return '<tr><td><a href="/orders/' + esc(order.id) + '">' + esc(orderNumber(order)) + '</a></td><td>' + esc(order.quote_id) + '</td><td>' + esc(order.company || '') + byAdmin + '</td><td>' + esc(order.project || '-') + '</td><td>' + badge(order) + '</td><td class="num" id="order-pcs-' + esc(order.id) + '">' + esc(count.pieces) + '</td><td class="num" id="order-sqf-' + esc(order.id) + '">' + esc(formatSqf(count.sqf)) + '</td><td>' + invoiceBadge(order) + '</td><td>' + esc(order.approved_by || '') + '<br>' + esc(when) + '</td>' + priceCells + '<td><div class="row-actions">' + orderOpenLink(order) + orderInvoiceLink(order) + orderBehalfLink(order) + orderVoidLink(order) + orderPdfLink(order) + orderExcelLink(order) + '</div></td></tr>';
+    const pick = STAFF ? '<td><input type="checkbox" data-combine="' + esc(order.id) + '" aria-label="Select order ' + esc(order.id) + ' for combined intercompany invoice"></td>' : '';
+    return '<tr>' + pick + '<td><a href="/orders/' + esc(order.id) + '">' + esc(orderNumber(order)) + '</a></td><td>' + esc(order.quote_id) + '</td><td>' + esc(order.company || '') + byAdmin + '</td><td>' + esc(order.project || '-') + '</td><td>' + badge(order) + '</td><td class="num" id="order-pcs-' + esc(order.id) + '">' + esc(count.pieces) + '</td><td class="num" id="order-sqf-' + esc(order.id) + '">' + esc(formatSqf(count.sqf)) + '</td><td>' + invoiceBadge(order) + '</td><td>' + esc(order.approved_by || '') + '<br>' + esc(when) + '</td>' + priceCells + '<td><div class="row-actions">' + orderOpenLink(order) + orderInvoiceLink(order) + orderBehalfLink(order) + orderVoidLink(order) + orderPdfLink(order) + orderExcelLink(order) + '</div></td></tr>';
   }).join('');
 }
 function totalsTable(order) {
@@ -1465,6 +1468,19 @@ async function load() {
 }
 const orderFilter = document.getElementById('order-filter');
 if (orderFilter) orderFilter.addEventListener('click', load);
+const combinedIntercompany = document.getElementById('combined-intercompany');
+if (combinedIntercompany) combinedIntercompany.addEventListener('click', async () => {
+  const ids = Array.from(document.querySelectorAll('[data-combine]:checked')).map(box => Number(box.getAttribute('data-combine')));
+  if (!ids.length) { alert('Tick the orders to put on one intercompany invoice.'); return; }
+  if (!confirm('Issue one invoice from Ora Glass Inc to Ora Glass (Canada) Inc for the ticked orders and send it to US QuickBooks? Customer invoices are not changed.')) return;
+  const res = await fetch('/api/shipments/broker', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({order_ids: ids, confirm_qbo: true})
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) { alert(body.error || 'Could not issue the combined intercompany invoice.'); return; }
+  if (body.pdf_url) window.location = body.pdf_url;
+});
 const orderList = document.getElementById('order-list');
 if (orderList) orderList.addEventListener('click', async event => {
   const invoice = event.target.closest('[data-list-invoice]');
