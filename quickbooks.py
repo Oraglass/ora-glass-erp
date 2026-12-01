@@ -2088,30 +2088,38 @@ def _term_ref(label):
 
 
 def _line_qty(qty, unit_price, amount):
-    """QuickBooks rejects a line when quantity times unit price is not the amount."""
+    """The quantity on the ERP line. A missing or zero quantity stays 1.
+
+    The amount stays the line total. The unit price is derived from it, so a
+    unit price that does not already multiply back to the amount must not
+    collapse the quantity to 1.
+    """
+    del unit_price, amount
     try:
-        count = float(qty or 1)
-        unit = round(float(unit_price), 2)
-        total = round(float(amount), 2)
+        count = float(qty if qty not in (None, '') else 1)
     except (TypeError, ValueError):
         return 1
     if count <= 0:
         return 1
-    if abs(round(count * unit, 2) - total) <= 0.009:
-        return count
-    return 1
+    return count
 
 
 def _line_unit(qty, unit_price, amount):
+    """Unit price is the amount divided by the quantity. The amount is authoritative."""
+    del unit_price
+    count = _line_qty(qty, None, amount)
     try:
-        count = float(qty or 1)
-        unit = round(float(unit_price), 2)
-        total = round(float(amount), 2)
+        total = round(float(amount or 0), 2)
     except (TypeError, ValueError):
-        return round(float(amount or 0), 2)
-    if _line_qty(qty, unit_price, amount) == 1 and abs(round(count * unit, 2) - total) > 0.009:
+        total = 0.0
+    if count == 1:
         return total
-    return unit
+    unit = total / count
+    for places in (2, 4, 5, 6, 7):
+        rounded = round(unit, places)
+        if round(count * rounded, 2) == total:
+            return rounded
+    return round(unit, 7)
 
 
 def _sales_line(description, qty, unit_price, amount, item_name, tax_code=None):
@@ -2423,7 +2431,13 @@ def _document_lines(invoice, tax_code=None):
             amount = round(money(item.get('price_pc')) * money(item.get('pcs')), 2)
         if amount <= 0:
             continue
-        qty = item.get('qty') or item.get('pcs') or 1
+        from documents import item_type
+        if item_type(item) == 'service' and item.get('qty') in (None, ''):
+            qty = 1
+        elif item.get('qty') not in (None, ''):
+            qty = item.get('qty')
+        else:
+            qty = item.get('pcs') or 1
         unit = item.get('unit_price') if item.get('unit_price') not in (None, '') else item.get('price_pc') or amount
         description = item.get('description') or item.get('name') or default_item
         lines.append(_sales_line(description, qty, unit, amount, _qbo_item_name(item, settings), tax_code))

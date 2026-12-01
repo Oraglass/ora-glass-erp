@@ -2610,6 +2610,70 @@ def shipments_page():
     return render_template('shipments.html')
 
 
+@app.route('/shipments/broker')
+@module_required('orders')
+def broker_invoice_page():
+    user = current_user()
+    if not staff_can_order(user):
+        return forbidden()
+    return render_template('broker_invoice.html')
+
+
+@app.route('/api/shipments/broker/trucks', methods=['GET'])
+@module_required('orders')
+def broker_trucks():
+    user = current_user()
+    if not staff_can_order(user):
+        return json_error('Access denied', 403)
+    import broker_invoice
+    return jsonify(broker_invoice.truck_choices(load_orders()))
+
+
+@app.route('/api/shipments/broker', methods=['POST'])
+@module_required('orders')
+def create_broker_invoice():
+    user = current_user()
+    if not staff_can_order(user):
+        return json_error('Access denied', 403)
+    data = json_body() or {}
+    if data.get('push_qbo') and not data.get('confirm_qbo'):
+        return json_error('Confirm sending this broker invoice to QuickBooks. It does not change the customer balance.', 400)
+    import broker_invoice
+    orders = load_orders()
+    draft, error = broker_invoice.build_broker_invoice(orders, load_customers(), data, user)
+    if error:
+        return json_error(error, 400)
+    saved = broker_invoice.save_broker_invoice(draft)
+    save_orders(orders)
+    qbo_error = ''
+    if data.get('push_qbo'):
+        qbo_id, qbo_error = broker_invoice.push_to_quickbooks(saved)
+        if qbo_id:
+            saved = broker_invoice.mark_qbo(saved['id'], qbo_id) or saved
+    payload = dict(saved)
+    payload['pdf_url'] = f"/api/shipments/broker/{saved['id']}/pdf"
+    payload['qbo_error'] = qbo_error
+    payload['ar_impact'] = False
+    return jsonify(payload)
+
+
+@app.route('/api/shipments/broker/<int:document_id>/pdf', methods=['GET'])
+@module_required('orders')
+def broker_invoice_pdf(document_id):
+    user = current_user()
+    if not staff_can_order(user):
+        return forbidden()
+    import broker_invoice
+    document = next((row for row in broker_invoice.load_broker_invoices() if row.get('id') == document_id), None)
+    if not document:
+        return json_error('Not found', 404)
+    payload = broker_invoice.pdf_bytes(document)
+    return send_file(
+        BytesIO(payload), mimetype='application/pdf', as_attachment=True,
+        download_name=f"{document.get('number') or 'broker-invoice'}.pdf",
+    )
+
+
 def _rack_user_ok(user, scan=False):
     if not user or user.get('role') == 'shop':
         return False
