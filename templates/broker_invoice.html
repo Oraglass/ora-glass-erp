@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>ORA Glass ERP - Customs broker invoice</title>
+<title>ORA Glass ERP - Combined intercompany invoice</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'Segoe UI',Arial,sans-serif;background:#f5f5f5}
@@ -24,23 +24,18 @@ th,td{text-align:left;padding:6px;border-bottom:1px solid #eee}
 {% set show_back = true %}
 {% include 'partials/header.html' %}
 <div class="container">
-<h2 style="color:#333">Customs broker invoice</h2>
-<p class="note">One PDF for the truck. Each order is one line. Glass and services stay separate. This document does not change the customer balance or the order invoices unless you confirm a QuickBooks copy.</p>
+<h2 style="color:#333">Combined intercompany invoice</h2>
+<p class="note">Ora Glass Inc bills Ora Glass (Canada) Inc for the ticked orders. Customer invoices and balances are not changed.</p>
 <div class="card">
 <label>Truck
 <select id="truck" aria-label="Truck"></select>
 </label>
 <div id="orders"></div>
-<label>Bill to
-<select id="bill-to" aria-label="Bill to"></select>
-</label>
 <label>Weight in pounds
 <input id="weight" aria-label="Weight" placeholder="Leave blank to use the shipment weight">
 </label>
 <p class="note" id="weight-note"></p>
-<label class="choice"><input type="radio" name="qbo" value="pdf" checked> Broker document only. PDF, no QuickBooks, no change to the customer balance.</label>
-<label class="choice"><input type="radio" name="qbo" value="qbo"> Also send these lines to QuickBooks. This still does not apply the amount to the order invoices.</label>
-<button type="button" class="btn" id="create">Create broker invoice</button>
+<button type="button" class="btn" id="create">Issue combined intercompany invoice</button>
 <p class="note" id="result"></p>
 </div>
 </div>
@@ -58,17 +53,10 @@ function selectedTruck() {
 function renderOrders() {
   const truck = selectedTruck();
   const box = document.getElementById('orders');
-  const bill = document.getElementById('bill-to');
-  if (!truck) { box.innerHTML = '<p class="note">No truck selected.</p>'; bill.innerHTML = ''; return; }
+  if (!truck) { box.innerHTML = '<p class="note">No truck selected.</p>'; return; }
   box.innerHTML = '<table><thead><tr><th></th><th>Order</th><th>Customer</th><th>Project</th><th>Origin</th><th class="num">Total</th></tr></thead><tbody>'
     + truck.orders.map(order => '<tr><td><input type="checkbox" data-order="' + esc(order.id) + '" checked></td><td>' + esc(order.id) + '</td><td>' + esc(order.company) + '</td><td>' + esc(order.project) + '</td><td><select data-origin="' + esc(order.id) + '" aria-label="Origin for order ' + esc(order.id) + '"><option value="usa"' + (order.origin === 'cusma' ? '' : ' selected') + '>USA</option><option value="cusma"' + (order.origin === 'cusma' ? ' selected' : '') + '>CUSMA</option></select></td><td class="num">' + esc(money(order.total)) + '</td></tr>').join('')
     + '</tbody></table>';
-  const people = [];
-  truck.orders.forEach(order => {
-    if (!people.some(row => row.id === order.customer_id)) people.push({id: order.customer_id, name: order.company});
-  });
-  bill.innerHTML = (people.length === 1 ? '' : '<option value="">Choose who to bill</option>')
-    + people.map(row => '<option value="' + esc(row.id) + '">' + esc(row.name) + '</option>').join('');
   document.getElementById('weight-note').textContent = 'Racks on this truck: ' + (truck.racks || []).join(', ');
 }
 function renderTrucks() {
@@ -84,19 +72,16 @@ document.getElementById('create').addEventListener('click', async () => {
   const orderIds = Array.from(document.querySelectorAll('[data-order]:checked')).map(box => Number(box.getAttribute('data-order')));
   const origins = {};
   document.querySelectorAll('[data-origin]').forEach(select => { origins[select.getAttribute('data-origin')] = select.value; });
-  const push = document.querySelector('input[name="qbo"]:checked').value === 'qbo';
-  if (push && !confirm('Send this broker invoice to QuickBooks? It will not be applied to the order invoices or the customer balance in the ERP.')) return;
+  if (!confirm('Issue one invoice from Ora Glass Inc to Ora Glass (Canada) Inc for these orders and send it to US QuickBooks? Customer invoices are not changed.')) return;
   const res = await fetch('/api/shipments/broker', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({
       truck_plate: truck.truck_plate,
       date: truck.date,
       order_ids: orderIds,
-      bill_to_customer_id: document.getElementById('bill-to').value,
       origins: origins,
       weight: document.getElementById('weight').value,
-      push_qbo: push,
-      confirm_qbo: push
+      confirm_qbo: true
     })
   });
   const body = await res.json().catch(() => ({}));

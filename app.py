@@ -2636,42 +2636,86 @@ def create_broker_invoice():
     if not staff_can_order(user):
         return json_error('Access denied', 403)
     data = json_body() or {}
-    if data.get('push_qbo') and not data.get('confirm_qbo'):
-        return json_error('Confirm sending this broker invoice to QuickBooks. It does not change the customer balance.', 400)
+    if not data.get('confirm_qbo'):
+        return json_error('Confirm the combined intercompany invoice before it is issued.', 400)
     import broker_invoice
     orders = load_orders()
     draft, error = broker_invoice.build_broker_invoice(orders, load_customers(), data, user)
     if error:
         return json_error(error, 400)
-    saved = broker_invoice.save_broker_invoice(draft)
+    books_id = _canada_books_customer()
+    books = load_customers().get(books_id) or {}
+    invoice_day = datetime.now(ZoneInfo('America/Los_Angeles')).date()
+    days = payment_term_days(books)
+    items = []
+    for line in draft.get('lines') or []:
+        amount = money(line.get('amount'))
+        items.append({
+            'name': line.get('item_name') or '',
+            'description': line.get('description') or '',
+            'pcs': 1,
+            'qty': 1,
+            'unit_price': amount,
+            'price_pc': amount,
+            'total': amount,
+            'item_type': line.get('item_type') or 'igu',
+            'kind': 'service' if line.get('item_type') == 'service' else '',
+            'qbo_item_name': line.get('item_name') or '',
+        })
+    document = {
+        'customer_id': books_id,
+        'company': 'Ora Glass (Canada) Inc',
+        'project': 'Combined intercompany',
+        'currency': 'usd',
+        'items': items,
+        'discount': {'type': 'percent', 'value': 0},
+        'discount_amount': 0,
+        'extra_charges': [],
+        'igu_subtotal': draft.get('total'),
+        'igu_total': draft.get('total'),
+        'extras_total': 0,
+        'total': draft.get('total'),
+        'balance': draft.get('total'),
+        'invoice_date': invoice_day.isoformat(),
+        'due_date': (invoice_day + timedelta(days=days)).isoformat(),
+        'payment_terms': books.get('payment_terms') or 'Net 30',
+        'payment_terms_days': days,
+        'status': 'unpaid',
+        'issuer': 'us',
+        'kind': 'intercompany',
+        'combined_intercompany': True,
+        'source_order_ids': draft.get('source_order_ids') or [],
+        'summary_lines': draft.get('lines') or [],
+        'detail_orders': draft.get('detail_orders') or [],
+        'customer_note': draft.get('customer_note') or '',
+        'shipment_notes': draft.get('customer_note') or '',
+        'reason': draft.get('customer_note') or '',
+        'truck_plate': draft.get('truck_plate') or '',
+        'shipment_date': draft.get('date') or '',
+        'created_at': draft.get('created_at'),
+        'created_by': user.get('email') or '',
+    }
+    stored = _finish_invoice(append_invoice(document), user)
+    chosen = set(draft.get('source_order_ids') or [])
+    origins = data.get('origins') or {}
+    for order in orders:
+        if order.get('id') not in chosen:
+            continue
+        order['combined_intercompany_invoice_id'] = stored['id']
+        order['combined_intercompany_invoice_number'] = stored['number']
+        origin = str(origins.get(str(order.get('id'))) or origins.get(order.get('id')) or order.get('origin') or 'usa').lower()
+        order['origin'] = 'cusma' if origin == 'cusma' else 'usa'
     save_orders(orders)
-    qbo_error = ''
-    if data.get('push_qbo'):
-        qbo_id, qbo_error = broker_invoice.push_to_quickbooks(saved)
-        if qbo_id:
-            saved = broker_invoice.mark_qbo(saved['id'], qbo_id) or saved
-    payload = dict(saved)
-    payload['pdf_url'] = f"/api/shipments/broker/{saved['id']}/pdf"
-    payload['qbo_error'] = qbo_error
-    payload['ar_impact'] = False
+    _qbo('push_document_id', stored['id'])
+    fresh = next((row for row in load_invoices() if row.get('id') == stored['id']), stored)
+    payload = _present_invoice(fresh, load_payments())
+    payload['pdf_url'] = f"/api/invoices/{stored['id']}/pdf"
+    payload['qbo_error'] = fresh.get('qbo_error') or ''
+    payload['qbo_id'] = fresh.get('qbo_id') or ''
+    payload['lines'] = draft.get('lines') or []
+    payload['customer_note'] = draft.get('customer_note') or ''
+    payload['detail_orders'] = draft.get('detail_orders') or []
     return jsonify(payload)
-
-
-@app.route('/api/shipments/broker/<int:document_id>/pdf', methods=['GET'])
-@module_required('orders')
-def broker_invoice_pdf(document_id):
-    user = current_user()
-    if not staff_can_order(user):
-        return forbidden()
-    import broker_invoice
-    document = next((row for row in broker_invoice.load_broker_invoices() if row.get('id') == document_id), None)
-    if not document:
-        return json_error('Not found', 404)
-    payload = broker_invoice.pdf_bytes(document)
-    return send_file(
-        BytesIO(payload), mimetype='application/pdf', as_attachment=True,
-        download_name=f"{document.get('number') or 'broker-invoice'}.pdf",
-    )
 
 
 def _rack_user_ok(user, scan=False):
@@ -10793,6 +10837,8 @@ def _issue_packed_customer_invoice(order, user, quantities=None):
 
 def _issue_packed_intercompany(order, user):
     """Ora Glass Inc bills Ora Glass (Canada) Inc for packed pieces not yet on an intercompany invoice."""
+    if (order or {}).get('combined_intercompany_invoice_id'):
+        return None, None
     quantities = _unbilled_packed(order, 'intercompany')
     if not quantities:
         return None, None
@@ -11064,6 +11110,8 @@ def _issue_delivery_invoices(order, user):
     _apply_prepayments_to_invoice(order.get('id'), stored_customer['id'], user)
     fresh_customer = _finish_invoice(stored_customer, user)
     books_id = _canada_books_customer()
+    if order.get('combined_intercompany_invoice_id'):
+        return fresh_customer['number'], None
     intercompany = dict(base)
     intercompany.update({
         'issuer': 'us',
@@ -11369,6 +11417,8 @@ def _issue_shipment_invoice(order, shipment, user, include_extras):
     from billing import apply_additional_discount
     summary = apply_additional_discount(summary, order.get('additional_discount_percent'))
     if mode == 'canada':
+        if order.get('combined_intercompany_invoice_id'):
+            return None, None
         portion = round(sum(money(row.get('total')) for row in items), 2)
         summary, error = price_summary(
             items, _scaled_discount(order, portion, full_value), [],
@@ -12748,6 +12798,11 @@ def invoice_pdf(invoice_id):
 
 
 def _render_invoice_pdf(invoice):
+    if (invoice or {}).get('combined_intercompany'):
+        import broker_invoice
+        payload = broker_invoice.pdf_bytes(invoice)
+        filename = f"{invoice.get('number') or 'invoice'}.pdf"
+        return send_file(BytesIO(payload), mimetype='application/pdf', as_attachment=True, download_name=filename)
     from xml.sax.saxutils import escape
     from reportlab.lib.pagesizes import letter
     from reportlab.lib import colors

@@ -1,8 +1,8 @@
-"""A customs broker invoice for one truck.
+"""One intercompany invoice from Ora Glass Inc to Ora Glass (Canada) Inc.
 
-It is a PDF for the broker. It is not an accounts-receivable invoice: it does
-not change order invoices, payments, or the customer's balance unless someone
-explicitly confirms a QuickBooks copy.
+The first PDF page is the short customs layout. The following pages break
+each order into the same glass and service amounts as the customer order.
+Customer invoices are not changed.
 """
 
 import os
@@ -121,7 +121,7 @@ def line_description(project, delivery_numbers, origin):
 
 
 def _order_amounts(order, shipment):
-    """The order's glass and services, kept apart. The shipment only places the order on the truck."""
+    """Glass and services on the customer order, kept apart."""
     del shipment
     probe = {'items': (order or {}).get('items') or [], 'extra_charges': (order or {}).get('extra_charges') or []}
     igu, services = split_invoice_lines(probe)
@@ -130,6 +130,26 @@ def _order_amounts(order, shipment):
     if glass <= 0 and service <= 0:
         glass = money((order or {}).get('total'))
     return glass, service
+
+
+def transfer_amounts(order):
+    """What Ora Glass Inc bills Ora Glass (Canada) Inc for this order.
+
+    Today this is the customer order amount. A markup or a discount belongs
+    in this function only, so the customer invoice stays untouched.
+    """
+    return _order_amounts(order, None)
+
+
+def intercompany_block(order):
+    """An order can be on only one intercompany invoice."""
+    if (order or {}).get('combined_intercompany_invoice_id'):
+        number = order.get('combined_intercompany_invoice_number') or order.get('combined_intercompany_invoice_id')
+        return f'Order {order.get("id")} is already on intercompany invoice {number}.'
+    if (order or {}).get('intercompany_invoice_id'):
+        number = order.get('intercompany_invoice_number') or order.get('intercompany_invoice_id')
+        return f'Order {order.get("id")} is already on intercompany invoice {number}.'
+    return None
 
 
 def _line(order, shipment, origin, kind, amount):
@@ -223,18 +243,34 @@ def build_broker_invoice(orders, customers, selections, user):
     plate = str(selections.get('truck_plate') or '').strip()
     day = str(selections.get('date') or '')[:10]
     chosen = []
-    for order, shipment in shipments_for_truck(orders, plate, day):
-        if wanted and order.get('id') not in wanted:
-            continue
-        chosen.append((order, shipment))
+    if plate or day:
+        for order, shipment in shipments_for_truck(orders, plate, day):
+            if wanted and order.get('id') not in wanted:
+                continue
+            chosen.append((order, shipment))
+    else:
+        for order in orders or []:
+            if wanted and order.get('id') not in wanted:
+                continue
+            shipments = list(order.get('shipments') or [])
+            if shipments:
+                for shipment in shipments:
+                    chosen.append((order, shipment))
+            else:
+                chosen.append((order, {}))
     if not chosen:
-        return None, 'Choose at least one order on this truck.'
-    bill_id = str(selections.get('bill_to_customer_id') or '').strip()
-    if not bill_id:
-        bill_id = shared_customer_id([order for order, _shipment in chosen])
-    customer = customers.get(bill_id) or {}
-    if not bill_id or not customer:
-        return None, 'Choose who to bill.'
+        return None, 'Choose at least one order.'
+    blocked = []
+    seen_block = set()
+    for order, _shipment in chosen:
+        if order.get('id') in seen_block:
+            continue
+        reason = intercompany_block(order)
+        if reason:
+            blocked.append(reason)
+            seen_block.add(order.get('id'))
+    if blocked:
+        return None, ' '.join(blocked)
     origins = selections.get('origins') or {}
     lines = []
     racks = []
@@ -246,19 +282,21 @@ def build_broker_invoice(orders, customers, selections, user):
         origin = 'cusma' if origin == 'cusma' else 'usa'
         order['origin'] = origin
         if order_id not in seen_orders:
-            glass, service = _order_amounts(order, shipment)
+            glass, service = transfer_amounts(order)
             if glass > 0:
                 lines.append(_line(order, shipment, origin, 'igu', glass))
             if service > 0:
                 lines.append(_line(order, shipment, origin, 'service', service))
             seen_orders.add(order_id)
         else:
-            # Another delivery number for an order already on the truck.
             for line in lines:
                 if line.get('order_id') == order_id and shipment.get('number'):
                     if shipment.get('number') not in line['delivery_numbers']:
                         line['delivery_numbers'].append(shipment.get('number'))
-                        line['description'] = line_description(line.get('project'), line['delivery_numbers'], line.get('origin'))
+                        if line.get('item_type') == 'service':
+                            line['description'] = _line(order, {'number': ','.join(line['delivery_numbers'])}, origin, 'service', line['amount'])['description']
+                        else:
+                            line['description'] = line_description(line.get('project'), line['delivery_numbers'], line.get('origin'))
         for rack in _shipment_racks(order, shipment):
             if rack not in racks:
                 racks.append(rack)
@@ -276,22 +314,37 @@ def build_broker_invoice(orders, customers, selections, user):
     else:
         weight = round(sum(weights), 2) if weights else None
     total = round(sum(money(line.get('amount')) for line in lines), 2)
+    details = []
+    for order, _shipment in chosen:
+        if any(row.get('order_id') == order.get('id') for row in details):
+            continue
+        glass, service = transfer_amounts(order)
+        details.append({
+            'order_id': order.get('id'),
+            'company': order.get('company') or '',
+            'project': order.get('project') or '',
+            'origin': order.get('origin') or 'usa',
+            'items': [dict(row) for row in (order.get('items') or []) if isinstance(row, dict)],
+            'extra_charges': [dict(row) for row in (order.get('extra_charges') or []) if isinstance(row, dict)],
+            'glass': glass,
+            'service': service,
+            'total': round(glass + service, 2),
+        })
+    detail_total = round(sum(money(row.get('total')) for row in details), 2)
+    if abs(detail_total - total) > 0.02:
+        return None, 'The detail pages do not add up to the invoice total.'
     now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     return {
-        'bill_to_customer_id': bill_id,
-        'company': customer.get('name') or '',
-        'ship_to_name': customer.get('name') or '',
-        'customer_address': _address(customer),
         'truck_plate': plate,
         'date': day,
         'currency': 'usd',
         'lines': lines,
+        'detail_orders': details,
         'racks': racks,
         'weight': weight,
         'customer_note': customer_note(racks, weight),
         'total': total,
-        'qbo': False,
-        'ar_impact': False,
+        'source_order_ids': [row.get('order_id') for row in details],
         'created_at': now,
         'created_by': (user or {}).get('email') or '',
     }, None
@@ -437,7 +490,7 @@ def pdf_bytes(document):
     ]
     header = ['Product / service', 'Description', 'Qty', 'Rate', 'Amount']
     data = [header]
-    for line in document.get('lines') or []:
+    for line in (document.get('lines') or document.get('summary_lines') or []):
         amount = money(line.get('amount'))
         data.append([
             Paragraph(escape(line.get('item_name') or ''), styles['small']),
@@ -465,6 +518,59 @@ def pdf_bytes(document):
     note = escape(document.get('customer_note') or '').replace('\n', '<br/>')
     story.append(Paragraph(f'<b>Note to customer</b><br/>{note}', styles['small']))
     story.append(Spacer(1, 8))
-    story.append(Paragraph('Broker document only. This copy does not change the customer balance or the order invoices.', styles['small']))
+    story.append(Paragraph(
+        'Ora Glass Inc invoice to Ora Glass (Canada) Inc. Customer invoices are not changed by this document.',
+        styles['small'],
+    ))
+    from reportlab.platypus import PageBreak
+    for detail in document.get('detail_orders') or []:
+        story.append(PageBreak())
+        story.append(Paragraph(
+            f"Order {escape(str(detail.get('order_id') or ''))} · {escape(detail.get('company') or '')}<br/>{escape(detail.get('project') or '')}",
+            styles['title'],
+        ))
+        story.append(Spacer(1, 8))
+        probe = {'items': detail.get('items') or [], 'extra_charges': detail.get('extra_charges') or []}
+        igu, services = split_invoice_lines(probe)
+        story.extend(_detail_table(igu, 'IGU', currency, styles))
+        story.append(Paragraph(f"IGU subtotal {escape(money_text(currency, detail.get('glass')))}", styles['small']))
+        if services:
+            story.append(Spacer(1, 8))
+            story.extend(_detail_table(services, 'Services', currency, styles))
+            story.append(Paragraph(f"Services subtotal {escape(money_text(currency, detail.get('service')))}", styles['small']))
+        story.append(Spacer(1, 6))
+        story.append(Paragraph(f"<b>Order total {escape(money_text(currency, detail.get('total')))}</b>", styles['small']))
     doc.build(story)
     return buffer.getvalue()
+
+
+def _detail_table(rows, title, currency, styles):
+    from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
+    from reportlab.lib import colors
+    from reportlab.lib.units import inch
+    from documents import format_invoice_money, line_quantity
+    del currency
+    story = [Paragraph(f'<b>{escape(title)}</b>', styles['small']), Spacer(1, 4)]
+    data = [['Item', 'Qty', 'Amount']]
+    for item in rows:
+        quantity = line_quantity(item)
+        data.append([
+            Paragraph(escape(str(item.get('description') or item.get('name') or '')), styles['small']),
+            str(quantity),
+            format_invoice_money(item.get('total')),
+        ])
+    if len(data) == 1:
+        data.append(['', '', ''])
+    table = Table(data, colWidths=[4.6 * inch, 0.8 * inch, 1.4 * inch])
+    table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#D9D9D9')),
+        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ('ALIGN', (1, 1), (-1, -1), 'RIGHT'),
+        ('GRID', (0, 0), (-1, -1), 0.25, colors.HexColor('#CCCCCC')),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 4),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+    ]))
+    story.append(table)
+    story.append(Spacer(1, 4))
+    return story

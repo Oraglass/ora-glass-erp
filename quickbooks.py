@@ -2407,6 +2407,9 @@ def _stamp_invoice_warning(invoice, message):
 def _qbo_item_name(item, settings):
     """Glass uses the IGU item. A service keeps its own QuickBooks item and is not folded into that amount."""
     from documents import item_type
+    explicit = str((item or {}).get('qbo_item_name') or '').strip()
+    if explicit:
+        return explicit
     default_item = settings.get('default_item') or DEFAULT_ITEM
     kind = str((item or {}).get('kind') or '')
     if kind == 'irregular_surcharge':

@@ -83,31 +83,37 @@ def test_broker_invoice_is_a_pdf_and_does_not_touch_receivables(client, monkeypa
     assert login(client, 'admin@oraglass.us').status_code == 302
     page = client.get('/shipments/broker')
     assert page.status_code == 200
-    assert b'Broker document only' in page.data
-    assert b'Customs broker invoice' in client.get('/shipments').data
+    assert b'Ora Glass Inc bills Ora Glass (Canada) Inc' in page.data
+    assert b'Combined intercompany invoice' in client.get('/shipments').data
+    orders_page = client.get('/orders')
+    assert b'combined-intercompany' in orders_page.data
+    assert b'data-combine' in orders_page.data
     trucks = client.get('/api/shipments/broker/trucks').get_json()
     assert trucks[0]['truck_plate'] == 'TRK-9'
     assert sorted(row['id'] for row in trucks[0]['orders']) == [1, 2]
     missing = client.post('/api/shipments/broker', json={
-        'truck_plate': 'TRK-9', 'date': '2026-11-15', 'order_ids': [1, 2], 'push_qbo': True,
+        'truck_plate': 'TRK-9', 'date': '2026-11-15', 'order_ids': [1, 2],
     })
     assert missing.status_code == 400
     assert 'Confirm' in missing.get_json()['error']
     assert load_invoices() == []
+    fake = FakeQBO()
+    _connect(client, fake)
+    monkeypatch.setattr(quickbooks, '_item_id', lambda name: '10')
     created = client.post('/api/shipments/broker', json={
         'truck_plate': 'TRK-9',
         'date': '2026-11-15',
         'order_ids': [1, 2],
-        'bill_to_customer_id': 'open-windows',
         'origins': {'2': 'cusma'},
         'weight': '1250',
+        'confirm_qbo': True,
     })
     assert created.status_code == 200, created.get_json()
     body = created.get_json()
-    assert body['ar_impact'] is False
-    assert body['qbo'] is False
-    assert body['total'] == 1050
-    assert body['company'] == 'Open Windows Inc'
+    assert body['kind'] == 'intercompany'
+    assert body['issuer'] == 'us'
+    assert body['company'] == 'Ora Glass (Canada) Inc'
+    assert body['balance'] == 1050
     names = [line['item_name'] for line in body['lines']]
     assert names == [
         'Insulated Glass Units - USA Origin',
@@ -125,11 +131,22 @@ def test_broker_invoice_is_a_pdf_and_does_not_touch_receivables(client, monkeypa
     assert '5016' in body['customer_note']
     assert '2002' in body['customer_note']
     assert '2 RACKS, 1,250.00 lbs' in body['customer_note']
-    assert load_invoices() == []
+    stored = load_invoices()
+    assert len(stored) == 1
+    assert stored[0]['customer_id'] != 'open-windows'
+    assert stored[0]['customer_id'] != 'other-glass'
+    assert stored[0]['balance'] == 1050
     assert load_payments() == []
-    assert load_orders()[0]['invoice_id'] == 54
-    assert load_orders()[0]['origin'] == 'usa'
-    assert load_orders()[1]['origin'] == 'cusma'
+    saved_orders = load_orders()
+    assert saved_orders[0]['invoice_id'] == 54
+    assert saved_orders[0]['combined_intercompany_invoice_id'] == body['id']
+    assert saved_orders[0]['origin'] == 'usa'
+    assert saved_orders[1]['origin'] == 'cusma'
+    again = client.post('/api/shipments/broker', json={
+        'order_ids': [1], 'confirm_qbo': True,
+    })
+    assert again.status_code == 400
+    assert 'already on intercompany invoice' in again.get_json()['error']
     pdf = client.get(body['pdf_url'])
     assert pdf.status_code == 200
     assert pdf.mimetype == 'application/pdf'
@@ -139,29 +156,13 @@ def test_broker_invoice_is_a_pdf_and_does_not_touch_receivables(client, monkeypa
     assert b'1,050.00' in text
     assert b'HTS 7008.00.00.00' in text
     assert b'Open Windows Inc' in text
-    fake = FakeQBO()
-    try:
-        _connect(client, fake)
-        monkeypatch.setattr(quickbooks, '_item_id', lambda name: '10')
-        sent = client.post('/api/shipments/broker', json={
-            'truck_plate': 'TRK-9',
-            'date': '2026-11-15',
-            'order_ids': [1],
-            'origins': {'1': 'usa'},
-            'push_qbo': True,
-            'confirm_qbo': True,
-        })
-        assert sent.status_code == 200, sent.get_json()
-        assert sent.get_json().get('qbo_id'), sent.get_json().get('qbo_error')
-        posts = [json.loads(call[2]) for call in fake.posts('/invoice') if json.loads(call[2]).get('DocNumber', '').startswith('BRK')]
-        assert posts
-        line = posts[-1]['Line'][0]
-        assert line['Amount'] == 1000
-        assert line['SalesItemLineDetail']['Qty'] == 1
-        assert line['SalesItemLineDetail']['UnitPrice'] == 1000
-        assert line['SalesItemLineDetail']['ItemRef']['name'] == 'Insulated Glass Units - USA Origin'
-        assert '5016' in posts[-1]['CustomerMemo']['value']
-        assert load_invoices() == []
-        assert load_orders()[0]['invoice_id'] == 54
-    finally:
-        quickbooks.TRANSPORT = None
+    assert b'IGU subtotal' in text or b'IGU' in text
+    posts = [json.loads(call[2]) for call in fake.posts('/invoice')]
+    assert posts, [call[1] for call in fake.calls]
+    glass_line = next(row for row in posts[-1]['Line'] if row.get('Amount') == 1000)
+    assert glass_line['SalesItemLineDetail']['Qty'] == 1
+    assert glass_line['SalesItemLineDetail']['UnitPrice'] == 1000
+    assert glass_line['SalesItemLineDetail']['ItemRef']['name'] == 'Insulated Glass Units - USA Origin'
+    assert '5016' in (posts[-1].get('PrivateNote') or '')
+    assert load_orders()[0]['invoice_id'] == 54
+    quickbooks.TRANSPORT = None
