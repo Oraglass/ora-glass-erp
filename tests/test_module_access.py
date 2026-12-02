@@ -1,8 +1,13 @@
+import json
+import re
+
 from app import (
     CUSTOMER_CEILING,
     LEGACY_ROLE_MODULES,
+    MODULES,
     MODULE_IDS,
     effective_module_ids,
+    user_has_module,
 )
 from tests.conftest import login, write_user
 
@@ -12,10 +17,16 @@ def test_migration_preserves_existing_role_access():
     production = {'role': 'production', 'email': 'p@oraglass.us'}
     viewer = {'role': 'viewer', 'email': 'v@oraglass.us'}
     customer = {'role': 'customer', 'email': 'c@example.com'}
-    assert effective_module_ids(sales) == list(LEGACY_ROLE_MODULES['sales'])
-    assert effective_module_ids(production) == list(LEGACY_ROLE_MODULES['production'])
+    # The old sales list, plus the pages that role could already open.
+    assert effective_module_ids(sales) == [
+        'dashboard', 'quotes', 'quote-history', 'orders',
+        'production-settings', 'shipments', 'racks', 'financials', 'customers',
+    ]
+    assert set(LEGACY_ROLE_MODULES['sales']) <= set(effective_module_ids(sales))
     assert 'quotes' not in effective_module_ids(production)
-    assert effective_module_ids(viewer) == list(LEGACY_ROLE_MODULES['viewer'])
+    assert set(LEGACY_ROLE_MODULES['production']) <= set(effective_module_ids(production))
+    assert 'shipments' in effective_module_ids(production)
+    assert set(LEGACY_ROLE_MODULES['viewer']) <= set(effective_module_ids(viewer))
     assert 'pricing' not in effective_module_ids(viewer)
     customer_modules = effective_module_ids(customer)
     assert customer_modules[0] == 'dashboard'
@@ -104,20 +115,24 @@ def test_customer_ceiling_cannot_be_exceeded(client):
     tampered = client.put('/api/users/pat@north.example', json={'modules': ['quotes', 'financial', 'inventory']})
     assert tampered.status_code == 400
     stored = load_users()['pat@north.example']
-    assert stored['modules'] == ['quotes', 'invoices']
+    assert stored['modules'] == ['quotes', 'financials']
+    assert stored['modules_explicit'] is True
     client.post('/logout')
     assert login(client, 'pat@north.example').status_code == 302
     assert client.get('/quotes').status_code == 200
     assert client.get('/invoices').status_code == 200
-    assert client.get('/financial').status_code == 302
+    assert client.get('/financial').status_code == 200
     assert client.get('/inventory').status_code == 302
     assert client.get('/api/users').status_code == 403
     assert client.post('/api/calculate', json={'glass1': 'Clear Glass 4mm', 'tier': 'T2'}).status_code == 200
     home = client.get('/dashboard')
     assert home.status_code == 200
-    assert b'href="/quotes"' in home.data
-    assert b'href="/financial"' not in home.data
-    assert b'href="/users"' not in home.data
+    text = home.get_data(as_text=True)
+    nav = text.split('aria-label="Modules"', 1)[1].split('</nav>', 1)[0]
+    assert 'href="/quotes"' in text
+    assert 'href="/financial"' in text
+    assert '>Invoices<' not in nav
+    assert 'href="/users"' not in text
 
 
 def test_users_list_shows_module_summary_and_only_admin_edits_access(client):
@@ -141,3 +156,69 @@ def test_users_list_shows_module_summary_and_only_admin_edits_access(client):
     login(client, 'sales@oraglass.us')
     denied = client.put('/api/users/sales@oraglass.us', json={'modules': ['quotes', 'pricing']})
     assert denied.status_code == 403
+
+
+def _nav_labels(page):
+    html = page.get_data(as_text=True)
+    match = re.search(r'<nav class="module-nav"[\s\S]*?</nav>', html)
+    assert match, html[:400]
+    labels = re.findall(r'<a [^>]*>([^<]*)</a>', match.group(0))
+    return [re.sub(r'\s*\(.*\)$', '', label) for label in labels]
+
+
+def test_old_module_keys_map_without_adding_new_ones():
+    invoices_only = {'role': 'employee', 'modules': ['quotes', 'invoices']}
+    assert 'financials' in effective_module_ids(invoices_only)
+    assert 'invoices' not in effective_module_ids(invoices_only)
+    assert user_has_module(invoices_only, 'invoices')
+    assert user_has_module(invoices_only, 'financial')
+    both = {'role': 'employee', 'modules': ['invoices', 'financial', 'orders']}
+    ids = effective_module_ids(both)
+    assert ids.count('financials') == 1
+    assert 'shipments' in ids
+    assert 'racks' in ids
+    assert 'production-settings' in ids
+    assert 'quickbooks' not in ids
+    assert 'pricing' not in ids
+    fresh = {'role': 'employee', 'modules': ['quotes', 'orders'], 'modules_explicit': True}
+    fresh_ids = effective_module_ids(fresh)
+    assert fresh_ids == ['quotes', 'orders']
+    clock = {'role': 'employee', 'modules': ['quotes', 'time-clock'], 'modules_explicit': True}
+    assert effective_module_ids(clock) == ['quotes']
+    stuffed = {'role': 'customer', 'customer_id': 'north', 'modules': list(MODULE_IDS), 'modules_explicit': True}
+    assert set(effective_module_ids(stuffed)) <= set(CUSTOMER_CEILING) | {'dashboard'}
+    assert 'users' not in effective_module_ids(stuffed)
+    assert 'shipments' not in effective_module_ids(stuffed)
+
+
+def test_module_checkboxes_match_the_nav(client):
+    write_user('admin@oraglass.us', 'admin')
+    login(client, 'admin@oraglass.us')
+    page = client.get('/users').get_data(as_text=True)
+    catalog = json.loads(re.search(r'const MODULE_CATALOG = (\[.*?\]);', page, re.S).group(1))
+    customer = json.loads(re.search(r'const CUSTOMER_MODULES = (\[.*?\]);', page, re.S).group(1))
+    assert [row['id'] for row in catalog] == list(MODULE_IDS)
+    assert [row['label'] for row in catalog] == [item['label'] for item in MODULES]
+    assert [row['label'] for row in customer] == ['Quotes', 'Quote History', 'Orders', 'Financials']
+    assert 'time-clock' not in [row['id'] for row in catalog]
+    assert 'invoices' not in [row['id'] for row in catalog]
+    labels = _nav_labels(client.get('/dashboard'))
+    assert labels == [item['label'] for item in MODULES]
+    created = client.post('/api/users', json={
+        'name': 'New',
+        'email': 'new@oraglass.us',
+        'role': 'employee',
+        'password': 'Validpass1',
+        'temporary': False,
+        'tier_override': 'T2',
+        'allowed_tiers': ['T2'],
+        'modules': ['quotes', 'quote-history', 'orders'],
+    })
+    assert created.status_code == 200
+    from storage import load_users
+    stored = load_users()['new@oraglass.us']['modules']
+    assert stored == ['quotes', 'quote-history', 'orders']
+    assert 'shipments' not in stored
+    assert 'production-settings' not in stored
+    assert 'racks' not in stored
+    assert 'quickbooks' not in stored

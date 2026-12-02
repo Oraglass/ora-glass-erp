@@ -100,10 +100,11 @@ def test_staff_overview_starts_empty_and_a_customer_is_locked_to_their_company(c
 
     assert login(client, 'clerk@harbor.example').status_code == 302
     clerk_home = client.get('/dashboard')
-    assert '>Financials<' not in _nav(clerk_home)
-    assert b'href="/financial"' not in clerk_home.data
-    assert '>Invoices<' in _nav(clerk_home)
-    assert client.get('/financial').status_code != 200
-    assert client.get('/api/financial').status_code == 403
-    assert client.get('/api/financial?customer_id=harbor-glass').status_code == 403
+    assert '>Financials<' in _nav(clerk_home)
+    assert b'href="/financial"' in clerk_home.data
+    assert '>Invoices<' not in _nav(clerk_home)
+    own_books = client.get('/financial')
+    assert own_books.status_code == 200
+    assert client.get('/api/financial').status_code == 200
+    assert client.get('/api/financial?customer_id=other-co').status_code == 403
     assert client.get('/invoices').status_code == 200
