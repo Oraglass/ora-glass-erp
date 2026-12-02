@@ -185,27 +185,39 @@ from timeclock import (
 
 logger = logging.getLogger('ora_glass')
 
-# Every gated area that exists as a page or API. There is no separate
-# Production or Shipping screen; the old production role used Orders and Inventory.
+# One list, in menu order. It builds the top nav, the route checks, and the
+# Modules checkboxes. Invoices is part of Financials. The shop time clock is
+# not a module. Company is a customer's own account page, not a module.
 MODULES = (
     {'id': 'dashboard', 'label': 'Dashboard', 'short': 'Dashboard', 'endpoint': 'dashboard'},
     {'id': 'quotes', 'label': 'Quotes', 'short': 'Quotes', 'endpoint': 'quotes'},
     {'id': 'quote-history', 'label': 'Quote History', 'short': 'History', 'endpoint': 'quote_history'},
     {'id': 'orders', 'label': 'Orders', 'short': 'Orders', 'endpoint': 'orders'},
+    {'id': 'production-settings', 'label': 'Production settings', 'short': 'Production', 'endpoint': 'production_settings'},
+    {'id': 'shipments', 'label': 'Shipments', 'short': 'Shipments', 'endpoint': 'shipments_page'},
+    {'id': 'racks', 'label': 'Racks', 'short': 'Racks', 'endpoint': 'racks_page'},
     {'id': 'inventory', 'label': 'Inventory', 'short': 'Inventory', 'endpoint': 'inventory'},
     {'id': 'pricing', 'label': 'Pricing', 'short': 'Pricing', 'endpoint': 'pricing_admin'},
-    {'id': 'invoices', 'label': 'Invoices', 'short': 'Invoices', 'endpoint': 'invoices'},
-    {'id': 'financial', 'label': 'Financials', 'short': 'Financials', 'endpoint': 'financial'},
+    {'id': 'financials', 'label': 'Financials', 'short': 'Financials', 'endpoint': 'financial'},
+    {'id': 'quickbooks', 'label': 'QuickBooks', 'short': 'QuickBooks', 'endpoint': 'quickbooks_settings'},
     {'id': 'customers', 'label': 'Customers', 'short': 'Customers', 'endpoint': 'customers_page'},
     {'id': 'users', 'label': 'Users', 'short': 'Users', 'endpoint': 'users_page'},
 )
 MODULE_IDS = tuple(item['id'] for item in MODULES)
+MODULE_BY_ID = {item['id']: item for item in MODULES}
+# Stored keys from before this list. None means the key is not a module.
+MODULE_ALIASES = {
+    'invoices': 'financials',
+    'financial': 'financials',
+    'financials': 'financials',
+    'time-clock': None,
+}
 # Customers may only be given these. Dashboard stays available as their home page.
-CUSTOMER_CEILING = ('quotes', 'quote-history', 'orders', 'invoices', 'financial')
+CUSTOMER_CEILING = ('quotes', 'quote-history', 'orders', 'financials')
 # Access that existing roles already had, plus Dashboard, which was not gated.
 LEGACY_ROLE_MODULES = {
     'admin': MODULE_IDS,
-    'sales': ('dashboard', 'quotes', 'quote-history', 'orders', 'customers', 'invoices'),
+    'sales': ('dashboard', 'quotes', 'quote-history', 'orders', 'customers', 'financials'),
     'production': ('dashboard', 'orders', 'inventory'),
     'viewer': ('dashboard', 'quotes', 'quote-history', 'orders'),
     'customer': ('dashboard',) + CUSTOMER_CEILING,
@@ -381,6 +393,8 @@ def forbidden():
     user = current_user()
     if user and user.get('role') == 'shop':
         return redirect(url_for('punch'))
+    if user and user.get('role') == 'driver':
+        return redirect(url_for('rack_scan'))
     if user:
         for item in MODULES:
             if item['endpoint'] == request.endpoint:
@@ -400,6 +414,46 @@ def current_user():
     return user
 
 
+def canonical_module_id(module_id):
+    """Map a stored or requested key onto the current module id."""
+    text = str(module_id or '').strip()
+    if text in MODULE_ALIASES:
+        return MODULE_ALIASES[text]
+    if text in MODULE_BY_ID:
+        return text
+    return None
+
+
+def normalize_module_list(raw):
+    """Old keys become the current module. Unknown keys and the time clock drop out."""
+    chosen = []
+    for item in raw or []:
+        module_id = canonical_module_id(item)
+        if module_id and module_id not in chosen:
+            chosen.append(module_id)
+    return [module_id for module_id in MODULE_IDS if module_id in set(chosen)]
+
+
+def _with_implied_modules(user, chosen):
+    """Pages a staff account could already open before they were checkboxes.
+
+    A saved choice (modules_explicit) is left alone, so a new module stays unticked.
+    """
+    if (user or {}).get('modules_explicit'):
+        return list(chosen)
+    role = (user or {}).get('role') or ''
+    if role not in LEGACY_STAFF_ROLES:
+        return list(chosen)
+    extra = list(chosen)
+    if 'production-settings' not in extra:
+        extra.append('production-settings')
+    if 'orders' in extra:
+        for module_id in ('shipments', 'racks'):
+            if module_id not in extra:
+                extra.append(module_id)
+    return [module_id for module_id in MODULE_IDS if module_id in set(extra)]
+
+
 def effective_module_ids(user):
     """Modules this account may open. Admins get every module. Missing lists keep the old role access."""
     if not user:
@@ -414,21 +468,26 @@ def effective_module_ids(user):
         if stored is None:
             chosen = list(CUSTOMER_CEILING)
         else:
-            chosen = [module_id for module_id in stored if module_id in CUSTOMER_CEILING]
+            chosen = [module_id for module_id in normalize_module_list(stored) if module_id in CUSTOMER_CEILING]
         if 'dashboard' not in chosen:
             chosen.insert(0, 'dashboard')
         # Every customer can open Production orders to print a confirmation.
         # Sending a quote to production stays the separate place-orders privilege.
         if 'orders' not in chosen:
             chosen.append('orders')
-        return chosen
+        return [module_id for module_id in MODULE_IDS if module_id in set(chosen)]
     if stored is None:
-        return list(LEGACY_ROLE_MODULES.get(role, ('dashboard',)))
-    return [module_id for module_id in MODULE_IDS if module_id in set(stored)]
+        chosen = list(LEGACY_ROLE_MODULES.get(role, ('dashboard',)))
+    else:
+        chosen = normalize_module_list(stored)
+    return _with_implied_modules(user, chosen)
 
 
 def user_has_module(user, module):
-    return module in effective_module_ids(user)
+    canonical = canonical_module_id(module)
+    if not canonical:
+        return False
+    return canonical in effective_module_ids(user)
 
 
 def can_manage_time(user):
@@ -626,21 +685,22 @@ def apply_modules(record, data, preset_role=None):
         return 'Modules must be a list.'
     cleaned = []
     for item in raw:
-        module_id = clean_text(item, 40)
-        if not module_id or module_id in cleaned:
-            continue
-        if module_id not in MODULE_IDS:
+        module_id = canonical_module_id(clean_text(item, 40))
+        if module_id is None:
+            if not clean_text(item, 40):
+                continue
             return 'Unknown module.'
-        cleaned.append(module_id)
+        if module_id not in cleaned:
+            cleaned.append(module_id)
     if role == 'customer':
         extra = [module_id for module_id in cleaned if module_id not in CUSTOMER_CEILING]
         if extra:
             return 'That module is not available to customer users.'
         record['modules'] = [module_id for module_id in CUSTOMER_CEILING if module_id in cleaned]
+        record['modules_explicit'] = True
         return None
-    record['modules'] = [module_id for module_id in MODULE_IDS if module_id in cleaned and module_id != 'dashboard']
-    if 'dashboard' in cleaned:
-        record['modules'].insert(0, 'dashboard')
+    record['modules'] = [module_id for module_id in MODULE_IDS if module_id in cleaned]
+    record['modules_explicit'] = True
     return None
 
 
@@ -1451,6 +1511,72 @@ def bootstrap_once():
     _state['bootstrapped'] = True
 
 
+def _customer_scope_block(status, message):
+    if wants_json() or request.path.startswith('/api/'):
+        return json_error(message, status)
+    flash(message, 'error')
+    user = current_user()
+    if user and user_has_module(user, 'dashboard'):
+        return redirect(url_for('dashboard'))
+    return render_template('module.html', module='Access denied', note=message), status
+
+
+def _customer_record_owner(kind, record_id):
+    if kind == 'order':
+        rows = load_orders()
+    elif kind == 'quote':
+        rows = load_quotes()
+    elif kind == 'invoice':
+        rows = load_invoices()
+    else:
+        rows = load_payments()
+    row = next((item for item in rows or [] if item.get('id') == record_id), None)
+    if not isinstance(row, dict):
+        return None
+    return str(row.get('customer_id') or '')
+
+
+_CUSTOMER_RECORD_PATHS = (
+    (re.compile(r'^/(?:api/)?orders/(\d+)(?:/|$)'), 'order'),
+    (re.compile(r'^/api/quotes/(\d+)(?:/|$)'), 'quote'),
+    (re.compile(r'^/(?:api/)?invoices/(\d+)(?:/|$)'), 'invoice'),
+    (re.compile(r'^/api/payments/(\d+)(?:/|$)'), 'payment'),
+)
+
+
+def _keep_customer_on_their_account():
+    """A customer account cannot ask for another company's records, by id or by customer id."""
+    user = current_user()
+    if not user or user.get('role') != 'customer':
+        return None
+    own = str(user.get('customer_id') or '')
+    for key in ('customer_id', 'cid'):
+        for source in (request.args, request.form):
+            supplied = source.get(key)
+            if supplied not in (None, '') and str(supplied) != own:
+                return _customer_scope_block(403, 'Access denied')
+        if request.view_args and key in request.view_args and str(request.view_args.get(key)) != own:
+            return _customer_scope_block(403, 'Access denied')
+    if request.method in {'POST', 'PUT', 'PATCH'}:
+        data = request.get_json(silent=True)
+        if isinstance(data, dict):
+            for key in ('customer_id', 'cid'):
+                supplied = data.get(key)
+                if supplied not in (None, '') and str(supplied) != own:
+                    return _customer_scope_block(403, 'Access denied')
+    for pattern, kind in _CUSTOMER_RECORD_PATHS:
+        match = pattern.match(request.path)
+        if not match:
+            continue
+        owner = _customer_record_owner(kind, int(match.group(1)))
+        if owner is None:
+            return None
+        if owner != own:
+            return _customer_scope_block(404, 'Not found')
+        return None
+    return None
+
+
 @app.before_request
 def _bootstrap_before_request():
     bootstrap_once()
@@ -1459,6 +1585,7 @@ def _bootstrap_before_request():
         quickbooks.maybe_poll()
     except Exception:
         logger.exception('QuickBooks poll failed')
+    return _keep_customer_on_their_account()
 
 
 @app.after_request
@@ -1475,44 +1602,13 @@ def _security_headers(response):
 def inject_user():
     user = current_user()
     allowed = set(effective_module_ids(user)) if user else set()
-    nav = []
-    for item in MODULES:
-        if item['id'] not in allowed:
-            continue
-        if item['id'] == 'invoices' and 'financial' in allowed:
-            continue
-        nav.append(item)
-    extras = []
-    if user and _is_ora_staff(user):
-        extras.append({'id': 'production-settings', 'label': 'Production settings', 'endpoint': 'production_settings'})
-    if user and staff_can_order(user):
-        extras.append({'id': 'shipments', 'label': 'Shipments', 'endpoint': 'shipments_page'})
-        extras.append({'id': 'racks', 'label': 'Racks', 'endpoint': 'racks_page'})
     if user and user.get('role') == 'customer':
-        nav.append({'id': 'racks', 'label': 'Racks', 'endpoint': 'racks_page'})
+        allowed.add('racks')
+    nav = [dict(item) for item in MODULES if item['id'] in allowed]
     if user and user.get('role') == 'driver':
         nav = [{'id': 'racks', 'label': 'Racks', 'endpoint': 'rack_scan'}]
-    if extras:
-        placed = False
-        for index, item in enumerate(nav):
-            if item['id'] == 'orders':
-                nav[index + 1:index + 1] = extras
-                placed = True
-                break
-        if not placed:
-            nav.extend(extras)
     if user and user.get('role') == 'customer':
         nav.append({'id': 'company', 'label': 'Company', 'endpoint': 'company_page'})
-    if user and user.get('role') == 'admin':
-        link = {'id': 'quickbooks', 'label': 'QuickBooks', 'endpoint': 'quickbooks_settings'}
-        placed = False
-        for index, item in enumerate(nav):
-            if item['id'] == 'financial':
-                nav.insert(index + 1, link)
-                placed = True
-                break
-        if not placed:
-            nav.append(link)
     review_count = _orders_awaiting_staff(user)
     if review_count:
         nav = [
@@ -2057,14 +2153,14 @@ def _quickbooks_tab_redirect(key=None):
 
 
 @app.route('/settings/quickbooks')
-@admin_required
+@module_required('quickbooks')
 def quickbooks_settings():
     import quickbooks
     return render_template('quickbooks.html', status=quickbooks.status_view())
 
 
 @app.route('/quickbooks/connect')
-@admin_required
+@module_required('quickbooks')
 def quickbooks_connect():
     import secrets as token_secrets
     import quickbooks
@@ -2080,7 +2176,7 @@ def quickbooks_connect():
 
 
 @app.route('/quickbooks/callback')
-@admin_required
+@module_required('quickbooks')
 def quickbooks_callback():
     import quickbooks
     if request.args.get('error'):
@@ -2109,14 +2205,14 @@ def quickbooks_callback():
 
 
 @app.route('/api/quickbooks/status', methods=['GET'])
-@admin_required
+@module_required('quickbooks')
 def quickbooks_status():
     import quickbooks
     return jsonify(quickbooks.status_view())
 
 
 @app.route('/api/quickbooks/disconnect', methods=['POST'])
-@admin_required
+@module_required('quickbooks')
 def quickbooks_disconnect():
     import quickbooks
     data = json_body() or {}
@@ -2127,7 +2223,7 @@ def quickbooks_disconnect():
 
 
 @app.route('/api/quickbooks/settings', methods=['PUT'])
-@admin_required
+@module_required('quickbooks')
 def quickbooks_save_settings():
     import quickbooks
     data = json_body() or {}
@@ -2197,7 +2293,7 @@ def _quickbooks_save_settings(quickbooks, data):
 
 
 @app.route('/api/quickbooks/gst-number', methods=['POST'])
-@admin_required
+@module_required('quickbooks')
 def change_seller_gst():
     """Change Ora Glass (Canada) Inc's GST/HST number. The general settings save cannot."""
     import quickbooks
@@ -2230,7 +2326,7 @@ def quickbooks_tax_codes():
 
 
 @app.route('/api/quickbooks/sync', methods=['POST'])
-@admin_required
+@module_required('quickbooks')
 def quickbooks_sync():
     import quickbooks
     data = json_body() or {}
@@ -2248,7 +2344,7 @@ def quickbooks_sync():
 
 
 @app.route('/api/quickbooks/import/preview', methods=['POST'])
-@admin_required
+@module_required('quickbooks')
 def quickbooks_import_preview():
     import quickbooks
     data = json_body() or {}
@@ -2264,7 +2360,7 @@ def quickbooks_import_preview():
 
 
 @app.route('/api/quickbooks/import/apply', methods=['POST'])
-@admin_required
+@module_required('quickbooks')
 def quickbooks_import_apply():
     import quickbooks
     data = json_body() or {}
@@ -2279,7 +2375,7 @@ def quickbooks_import_apply():
 
 
 @app.route('/api/quickbooks/link-customer', methods=['POST'])
-@admin_required
+@module_required('quickbooks')
 def quickbooks_link_customer():
     import quickbooks
     data = json_body() or {}
@@ -2296,7 +2392,7 @@ def quickbooks_link_customer():
 
 
 @app.route('/api/quickbooks/unlink-customer', methods=['POST'])
-@admin_required
+@module_required('quickbooks')
 def quickbooks_unlink_customer():
     import quickbooks
     data = json_body() or {}
@@ -2313,7 +2409,7 @@ def quickbooks_unlink_customer():
 
 
 @app.route('/api/quickbooks/import/open-invoices', methods=['POST'])
-@admin_required
+@module_required('quickbooks')
 def quickbooks_import_open_invoices():
     """Copy open QuickBooks invoices into the ERP. This request never writes to QuickBooks."""
     import quickbooks
@@ -2348,7 +2444,7 @@ def financial_import_open_invoices():
 
 
 @app.route('/api/quickbooks/import/history', methods=['POST'])
-@admin_required
+@module_required('quickbooks')
 def quickbooks_import_history():
     import quickbooks
     data = json_body() or {}
@@ -2365,7 +2461,7 @@ def quickbooks_import_history():
 
 
 @app.route('/api/quickbooks/intercompany', methods=['POST'])
-@admin_required
+@module_required('quickbooks')
 def quickbooks_intercompany():
     import quickbooks
     data = json_body() or {}
@@ -2602,39 +2698,28 @@ def export_quote():
 
 
 @app.route('/shipments')
-@module_required('orders')
+@module_required('shipments')
 def shipments_page():
-    user = current_user()
-    if not staff_can_order(user):
-        return forbidden()
     return render_template('shipments.html')
 
 
 @app.route('/shipments/broker')
-@module_required('orders')
+@module_required('shipments')
 def broker_invoice_page():
-    user = current_user()
-    if not staff_can_order(user):
-        return forbidden()
     return render_template('broker_invoice.html')
 
 
 @app.route('/api/shipments/broker/trucks', methods=['GET'])
-@module_required('orders')
+@module_required('shipments')
 def broker_trucks():
-    user = current_user()
-    if not staff_can_order(user):
-        return json_error('Access denied', 403)
     import broker_invoice
     return jsonify(broker_invoice.truck_choices(load_orders()))
 
 
 @app.route('/api/shipments/broker', methods=['POST'])
-@module_required('orders')
+@module_required('shipments')
 def create_broker_invoice():
     user = current_user()
-    if not staff_can_order(user):
-        return json_error('Access denied', 403)
     data = json_body() or {}
     if not data.get('confirm_qbo'):
         return json_error('Confirm the combined intercompany invoice before it is issued.', 400)
@@ -2721,11 +2806,13 @@ def create_broker_invoice():
 def _rack_user_ok(user, scan=False):
     if not user or user.get('role') == 'shop':
         return False
+    if user.get('role') == 'driver':
+        return bool(scan)
     if scan:
-        return user.get('role') == 'driver' or staff_can_order(user)
+        return user_has_module(user, 'racks')
     if user.get('role') == 'customer':
         return True
-    return staff_can_order(user)
+    return user_has_module(user, 'racks')
 
 
 @app.route('/racks')
@@ -2737,9 +2824,9 @@ def racks_page():
     import racks as rack_book
     report = rack_book.weekly_report_view() if user.get('role') == 'admin' else None
     return render_template(
-        'racks.html', staff=staff_can_order(user), admin=user.get('role') == 'admin',
+        'racks.html', staff=user_has_module(user, 'racks'), admin=user.get('role') == 'admin',
         report=report, customer_overdue=_customer_overdue_panel(user),
-        open_damage_reports=rack_book.open_damage_count() if staff_can_order(user) else 0,
+        open_damage_reports=rack_book.open_damage_count() if user_has_module(user, 'racks') else 0,
     )
 
 
@@ -2747,7 +2834,7 @@ def racks_page():
 @login_required
 def damage_reports_page():
     user = current_user()
-    if not staff_can_order(user):
+    if not user_has_module(user, 'racks'):
         return forbidden()
     import racks as rack_book
     status = clean_text(request.args.get('status'), 20)
@@ -2784,7 +2871,7 @@ def damage_reports_page():
 @login_required
 def rack_detail(rack_number):
     user = current_user()
-    if user.get('role') in {'driver', 'customer', 'shop'} or not staff_can_order(user):
+    if user.get('role') in {'driver', 'customer', 'shop'} or not user_has_module(user, 'racks'):
         return forbidden()
     import racks as rack_book
     rack_book.backfill_from_orders(load_orders(), user)
@@ -3036,7 +3123,7 @@ def _repair_invoice(customer, user, amount, description, order_id=None, shipment
 @login_required
 def damage_report_list():
     user = current_user()
-    if not staff_can_order(user):
+    if not user_has_module(user, 'racks'):
         return json_error('Access denied', 403)
     import racks as rack_book
     rows = rack_book.filter_damage_reports(
@@ -3054,7 +3141,7 @@ def damage_report_list():
 @login_required
 def damage_report_repaired(report_id):
     user = current_user()
-    if not staff_can_order(user):
+    if not user_has_module(user, 'racks'):
         return json_error('Access denied', 403)
     import racks as rack_book
     saved, error = rack_book.close_damage_report(report_id, user, rack_book.REPORT_REPAIRED)
@@ -3110,7 +3197,7 @@ def damage_report_charge(report_id):
 @login_required
 def rack_damage_photo(rack_number, photo_id):
     user = current_user()
-    if not staff_can_order(user) or user.get('role') == 'driver':
+    if not user_has_module(user, 'racks') or user.get('role') == 'driver':
         return json_error('Access denied', 403)
     import racks as rack_book
     number = rack_book.rack_number_from_scan(rack_number)
@@ -3151,7 +3238,7 @@ def mark_rack_returned(rack_number):
 @login_required
 def rack_labels():
     user = current_user()
-    if not staff_can_order(user):
+    if not user_has_module(user, 'racks'):
         return json_error('Access denied', 403)
     import racks as rack_book
     rows = rack_book.visible_rows(
@@ -3193,21 +3280,15 @@ def _open_shipment_rows(user):
 
 
 @app.route('/api/shipments/open', methods=['GET'])
-@module_required('orders')
+@module_required('shipments')
 def open_shipments():
-    user = current_user()
-    if not staff_can_order(user):
-        return json_error('Access denied', 403)
-    return jsonify(_open_shipment_rows(user))
+    return jsonify(_open_shipment_rows(current_user()))
 
 
 @app.route('/api/shipments/open.xlsx', methods=['GET'])
-@module_required('orders')
+@module_required('shipments')
 def export_open_shipments_excel():
-    user = current_user()
-    if not staff_can_order(user):
-        return json_error('Access denied', 403)
-    payload = shipments.backorder_workbook(_open_shipment_rows(user))
+    payload = shipments.backorder_workbook(_open_shipment_rows(current_user()))
     return send_file(
         BytesIO(payload),
         mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -3217,12 +3298,9 @@ def export_open_shipments_excel():
 
 
 @app.route('/api/shipments/open.pdf', methods=['GET'])
-@module_required('orders')
+@module_required('shipments')
 def export_open_shipments_pdf():
-    user = current_user()
-    if not staff_can_order(user):
-        return json_error('Access denied', 403)
-    payload = shipments.backorder_pdf(_open_shipment_rows(user))
+    payload = shipments.backorder_pdf(_open_shipment_rows(current_user()))
     return send_file(BytesIO(payload), mimetype='application/pdf', as_attachment=True, download_name='backorders.pdf')
 
 
@@ -3808,11 +3886,9 @@ def _render_pricing(tab):
 
 
 def _production_staff():
-    user, response = _enforce()
+    user, response = _enforce(module='production-settings')
     if response is not None:
         return None, response
-    if not _is_ora_staff(user):
-        return None, forbidden()
     return user, None
 
 
@@ -11848,7 +11924,7 @@ def _measured_packing_list(entry, order_id, force=False):
 
 
 def _can_view_books(user):
-    return user_has_module(user, 'invoices') or user_has_module(user, 'financial')
+    return user_has_module(user, 'financials')
 
 
 def _scoped_customer_id(user, requested):
