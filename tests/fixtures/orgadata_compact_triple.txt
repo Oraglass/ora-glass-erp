@@ -1,0 +1,13 @@
+Open Windows / Richmond BC
+Date: 2026-12-02
+Glass/Panel Order
+Project name: AF30.0019 STV.0.Derek    Job number: 2025-00156
+Person in Charge: Derek
+Glass
+Name: 6Solarban 60-18-4SolarCoat-18- 6Clear
+Configuration: 6+4+6mm
+Thickness: 6/18/4/18/6 = 52 mm   Spacer: Aluminium/Steel
+Position / Number | Quantity | Width [mm] | Height [mm] | Area [m²/Sum] | Perimeter [m/Sum] | Weight [kg/Sum]
+W01 / 1 2 4,000 2,500 10.00 13.00 80.0
+Sum: 2  10.00 13.00 80.0
+Sum Quantity: 2 Pcs. Sum Area: 10.00 m² Sum Perimeter: 13.00 m Sum Weight: 80.00 kg

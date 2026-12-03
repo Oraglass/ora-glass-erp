@@ -213,6 +213,33 @@ def _lite_source(raw):
     return _collapse(' '.join(parts))
 
 
+def _lites_from_compact(name):
+    """'6Solarban 60-18-4SolarCoat-18- 6Clear' is glass, gap, glass, gap, glass.
+
+    Thickness is glued to the glass name. Gaps sit between hyphens. Stray
+    spaces, as in '-18- 6Clear' and 'Solarban 60', are not part of the gap.
+    """
+    text = _collapse(name)
+    if not text or 'mm' in text.casefold():
+        return None
+    glasses = list(re.finditer(
+        r'(\d+(?:\.\d+)?)([A-Za-z](?:[A-Za-z]| \d+)*)',
+        text,
+    ))
+    if len(glasses) < 2:
+        return None
+    gaps = [int(float(part)) for part in re.findall(r'-\s*(\d+(?:\.\d+)?)\s*-', text)]
+    if len(gaps) != len(glasses) - 1:
+        return None
+    lites = []
+    for match in glasses:
+        source = _lite_source(match.group(2))
+        if not source:
+            return None
+        lites.append({'thickness_mm': int(float(match.group(1))), 'source': source})
+    return {'lites': lites, 'gaps': gaps}
+
+
 def _lites_from_name(name, panes):
     """Named lites in order. A leading overall thickness is not a lite."""
     detail = name
@@ -339,8 +366,11 @@ def parse_text(text):
             block['spacer_source'] = _collapse(line.split(':', 1)[1])
             continue
         if collecting_name and not line.lower().startswith('position'):
-            block['name'] = _collapse(f"{block['name']} {line}")
-            continue
+            if _ROW_RE.match(line) or _SUM_RE.match(line):
+                collecting_name = False
+            else:
+                block['name'] = _collapse(f"{block['name']} {line}")
+                continue
         row_match = _ROW_RE.match(line)
         if row_match:
             collecting_name = False
@@ -368,6 +398,17 @@ def parse_text(text):
         block['tempered'] = bool(re.search(r'\btempered\b', folded))
         block['argon'] = bool(re.search(r'\bargon\b', folded))
         lites, _prefix = _lites_from_name(block['name'], panes)
+        if not lites:
+            compact = _lites_from_compact(block['name'])
+            if compact:
+                lites = compact['lites']
+                glass_mm = panes[::2] if panes else []
+                if glass_mm and len(lites) == len(glass_mm):
+                    for lite, mm in zip(lites, glass_mm):
+                        lite['thickness_mm'] = mm
+                    block['gaps'] = panes[1::2]
+                elif not block['gaps']:
+                    block['gaps'] = compact['gaps']
         if panes and not lites:
             block['warnings'].append('The glass name could not be split into the thicknesses on this block.')
             lites = [{'thickness_mm': mm, 'source': block['name']} for mm in panes[::2]]
@@ -421,6 +462,26 @@ def _clear_product(thickness, names):
     return ''
 
 
+def _prefer_temper_twin(hits):
+    """When a family has an annealed row and a VT / Q / II EZP twin, use the twin.
+
+    The quote form then defaults that twin to Tempered, because it cannot be annealed.
+    """
+    from quoting import default_temper, glass_family
+    if len(hits) == 1:
+        return hits[0]
+    families = {}
+    for name in hits:
+        families.setdefault(glass_family(name), []).append(name)
+    if len(families) != 1:
+        return ''
+    group = next(iter(families.values()))
+    twins = [name for name in group if default_temper(name) == 'yes']
+    if len(twins) == 1 and any(name not in twins for name in group):
+        return twins[0]
+    return ''
+
+
 def _token_product(source, thickness, names):
     tokens = [
         token for token in _norm(source).split()
@@ -443,7 +504,7 @@ def _token_product(source, thickness, names):
     exact = [name for name in hits if _phrase(name) == wanted]
     if len(exact) == 1:
         return exact[0]
-    return ''
+    return _prefer_temper_twin(hits)
 
 
 def glass_alias_key(source):
@@ -558,7 +619,7 @@ def match_igu_description(text, glass_names, spacer_names, aliases=None):
             'source': lite['source'],
             'thickness_mm': lite['thickness_mm'],
             'product': product,
-            'temper': 'yes' if parsed['tempered'] else 'n/a',
+            'temper': _lite_temper(product, parsed['tempered']),
             'matched': bool(product),
         })
         if not product:
@@ -583,6 +644,16 @@ def match_igu_description(text, glass_names, spacer_names, aliases=None):
         'warnings': warnings,
         'matched': not warnings,
     }
+
+
+def _lite_temper(product, order_tempered):
+    """PDF text 'Tempered' wins. Otherwise use the quote-form default for that glass."""
+    from quoting import default_temper
+    if order_tempered:
+        return 'yes'
+    if not product:
+        return 'n/a'
+    return default_temper(product)
 
 
 def match_spacer(source, gap, names, aliases):
@@ -626,7 +697,7 @@ def map_document(document, glass_names, spacer_names, aliases=None):
                 'source': lite.get('source') or '',
                 'thickness_mm': lite.get('thickness_mm'),
                 'product': product,
-                'temper': 'yes' if block.get('tempered') else 'n/a',
+                'temper': _lite_temper(product, block.get('tempered')),
                 'matched': bool(product),
             })
             if not product:

@@ -438,7 +438,8 @@ def line_description(item):
                 shown = f'+{part}'
             lines.append(escape(shown) + (' /' if index < last else ''))
         text = '<br/>'.join(lines)
-    remark = strip_copy_history(item.get('remarks')).strip()
+    from quoting import with_clear_vitro_remark
+    remark = with_clear_vitro_remark(strip_copy_history(item.get('remarks')), spec)
     if remark:
         text += '<br/>' + escape(remark)
     return text
