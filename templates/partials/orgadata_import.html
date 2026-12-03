@@ -269,7 +269,9 @@
       }).join('');
       const idText = block.product_id ? esc(block.product_id) : (block.product_id_missing ? 'No production ID yet' : '');
       const idNote = block.product_id_missing ? '<p class="import-error">No production ID yet for this IGU. ' + (data.can_set_production_id ? '<a href="/production-settings?tab=ids&amp;filter=missing">Add it in Production settings</a>. ' : 'Ora Glass adds it in Production settings. ') + 'The import does not invent an ID.</p>' : '';
-      const rows = (block.lines || []).map(line => '<tr data-orgadata-line="' + esc(line.line_number) + '"><td>' + esc(line.line_number) + '</td><td><input data-field="floor" value="' + esc(line.floor) + '" aria-label="Floor"></td><td>' + (line.product_id ? esc(line.product_id) : (line.product_id_missing ? 'No production ID yet' : '')) + '</td><td><input data-field="qty" value="' + esc(line.qty) + '" aria-label="Quantity"></td><td><input data-field="width_mm" value="' + esc(line.width_mm) + '" aria-label="Width millimeters"></td><td><input data-field="height_mm" value="' + esc(line.height_mm) + '" aria-label="Height millimeters"></td><td>' + esc(line.width_in == null ? '' : line.width_in) + '</td><td>' + esc(line.height_in == null ? '' : line.height_in) + '</td><td>' + esc(money(line.total)) + '</td><td>' + esc((line.warnings || []).join(' ')) + '</td></tr>').join('');
+      const vitroLine = (block.lines || []).find(line => line.clear_vitro_note);
+      const vitroNote = vitroLine ? '<p class="import-error" data-clear-vitro>' + esc(vitroLine.clear_vitro_note) + '</p>' : '';
+      const rows = (block.lines || []).map(line => '<tr data-orgadata-line="' + esc(line.line_number) + '"><td>' + esc(line.line_number) + '</td><td><input data-field="floor" value="' + esc(line.floor) + '" aria-label="Floor"></td><td>' + (line.product_id ? esc(line.product_id) : (line.product_id_missing ? 'No production ID yet' : '')) + '</td><td><input data-field="qty" value="' + esc(line.qty) + '" aria-label="Quantity"></td><td><input data-field="width_mm" value="' + esc(line.width_mm) + '" aria-label="Width millimeters"></td><td><input data-field="height_mm" value="' + esc(line.height_mm) + '" aria-label="Height millimeters"></td><td>' + esc(line.width_in == null ? '' : line.width_in) + '</td><td>' + esc(line.height_in == null ? '' : line.height_in) + '</td><td>' + esc(money(line.total)) + '</td><td>' + esc((line.warnings || []).join(' ')) + (line.clear_vitro_note ? '<p class="import-error" data-clear-vitro>' + esc(line.clear_vitro_note) + '</p>' : '') + '</td></tr>').join('');
       const mismatch = block.thickness_mismatch ? '<p class="import-error" data-thickness-flag>Computed thickness ' + esc(block.computed_thickness_mm) + ' mm does not match the PDF thickness (' + esc(block.pdf_thickness_mm) + ' mm).</p>' : '<p class="import-error" data-thickness-flag hidden></p>';
       const computed = block.computed_thickness_mm == null ? '' : (esc(block.computed_thickness_mm) + ' mm');
       return '<section data-orgadata-block="' + index + '" style="margin-top:16px"><h4 style="margin:0 0 8px">Glass block ' + (index + 1) + '</h4>'
@@ -282,7 +284,7 @@
         + mismatch
         + '<p class="import-note">Argon: ' + (block.argon ? 'yes' : 'no') + ' · Tempered on the order: ' + (block.tempered ? 'yes' : 'no') + '</p>'
         + '<p class="import-note"><b>ID</b> ' + idText + '</p>' + idNote
-        + warningList(block.warnings) + lites + spacers
+        + warningList(block.warnings) + vitroNote + lites + spacers
         + '<table class="import-table"><thead><tr><th>#</th><th>Floor</th><th>ID</th><th>Quantity</th><th>Width (mm)</th><th>Height (mm)</th><th>Width (in)</th><th>Height (in)</th><th>Price</th><th>Warnings</th></tr></thead><tbody>'
         + rows + '</tbody></table></section>';
     }).join('');

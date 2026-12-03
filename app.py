@@ -5621,6 +5621,7 @@ def _apply_saved_mappings(parsed, customer_id, tier, currency, extra_glass=None,
                 errors.extend(build['warnings'])
             line['errors'] = errors
             _price_import_line(line, tier, currency)
+            _note_import_clear_vitro(line)
             continue
         line['igu'] = False
         product = glass_map.get(raw_glass.casefold()) or exact_glass.get(raw_glass.casefold(), '') if raw_glass else ''
@@ -5644,7 +5645,15 @@ def _apply_saved_mappings(parsed, customer_id, tier, currency, extra_glass=None,
             line['spacer_product'] = ''
         line['errors'] = errors
         _price_import_line(line, tier, currency)
+        _note_import_clear_vitro(line)
     return unmatched_glass, unmatched_spacer
+
+
+def _note_import_clear_vitro(line):
+    """Flag a spreadsheet or CSV line whose regular clear does not fit the sheet."""
+    from quoting import CLEAR_VITRO_REQUIRED, oversized_clear_lites
+    spec = _import_spec(line)
+    line['clear_vitro_note'] = CLEAR_VITRO_REQUIRED if oversized_clear_lites(spec) else ''
 
 
 def _import_tier(user, requested):
@@ -6107,7 +6116,7 @@ def quote_from_import(import_id):
             if line.get('spacer_product'):
                 parts.append(line['spacer_product'])
             parts.append(size)
-        items.append({
+        item = {
             'name': ' - '.join(part for part in parts if part),
             'sqf': line.get('sqf'),
             'price_sqf': line.get('price_sqf'),
@@ -6118,7 +6127,11 @@ def quote_from_import(import_id):
             'floor': line.get('mark') or '',
             'source_glass': line.get('glass_name') or '',
             'irregular_shape': bool(line.get('irregular_shape') or line.get('irregular')),
-        })
+        }
+        remark = with_clear_vitro_remark('', spec)
+        if remark:
+            item['remarks'] = remark
+        items.append(item)
     if user.get('role') == 'customer':
         company = record.get('company') or 'Customer'
         customer_id = record.get('customer_id')
@@ -6601,6 +6614,10 @@ def _orgadata_preview(record, user, edits=None, locked=None):
             if ready and not warnings and tier:
                 spec = _orgadata_spec(block, width, height)
                 priced = _reprice(spec, qty, tier, currency, load_tiers(), fx_rate, addon, minimum)
+            else:
+                spec = _orgadata_spec(block, width, height) if width > 0 and height > 0 else None
+            from quoting import CLEAR_VITRO_REQUIRED, oversized_clear_lites
+            vitro = bool(spec and oversized_clear_lites(spec))
             width_in = height_in = None
             if width > 0 and height > 0:
                 _wmm, _hmm, width_in, height_in = production.dimensions_mm_in(width, height, 'mm')
@@ -6622,6 +6639,7 @@ def _orgadata_preview(record, user, edits=None, locked=None):
                 'minimum_sqf': priced.get('minimum_sqf') or 0,
                 'total': priced.get('total'),
                 'warnings': warnings,
+                'clear_vitro_note': CLEAR_VITRO_REQUIRED if vitro else '',
             }
             block_lines.append(row)
             lines.append(row)
@@ -6690,7 +6708,9 @@ def _orgadata_quote_items(preview):
             width_in, height_in = production.dimensions_mm_in(line.get('width_mm'), line.get('height_mm'), 'mm')[2:]
             spec = _orgadata_spec(block, line.get('width_mm'), line.get('height_mm'))
             import documents
-            items.append({
+            from quoting import with_clear_vitro_remark
+            remark = with_clear_vitro_remark(line.get('clear_vitro_note') or '', spec)
+            item = {
                 'name': documents.build_label(spec) or block.get('name') or 'Glass',
                 'floor': line.get('floor') or '',
                 'pcs': line.get('qty'),
@@ -6703,7 +6723,10 @@ def _orgadata_quote_items(preview):
                 'spec': spec,
                 'width_in': width_in,
                 'height_in': height_in,
-            })
+            }
+            if remark:
+                item['remarks'] = remark
+            items.append(item)
     if blocked:
         return None, 'Choose an ERP glass, spacer, and sealant for every lite before creating the quote.'
     if not items:

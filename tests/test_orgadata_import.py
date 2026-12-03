@@ -601,6 +601,81 @@ def test_customer_fx_is_hidden_and_operations_see_only_their_quote(client):
     assert denied.status_code == 404
 
 
+def test_compact_triple_defaults_the_vt_lite_to_tempered_and_notes_clear_vitro(client):
+    """6Solarban 60-18-4SolarCoat-18- 6Clear is a 52 mm triple, and Solarban60 VT cannot be annealed."""
+    from quoting import CLEAR_VITRO_REQUIRED, default_temper
+    write_user('admin@test.com', 'admin')
+    _open_windows()
+    login(client, 'admin@test.com')
+    text = Path('tests/fixtures/orgadata_compact_triple.txt').read_text()
+    parsed = parse_text(text)
+    assert parsed['project'] == 'AF30.0019 STV.0.Derek'
+    assert parsed['po'] == '2025-00156'
+    block = parsed['blocks'][0]
+    assert block['configuration'] == '6+4+6mm'
+    assert block['gaps'] == [18, 18]
+    assert [lite['thickness_mm'] for lite in block['lites']] == [6, 4, 6]
+    assert [lite['source'] for lite in block['lites']] == ['Solarban 60', 'SolarCoat', 'Clear']
+    assert block['tempered'] is False
+    assert sum(line['qty'] for line in block['lines']) == 2
+    assert parsed['sum_quantity'] == 2
+    assert parsed['warnings'] == []
+    assert block['warnings'] == []
+    assert default_temper('Solarban60 VT 6mm') == 'yes'
+    assert default_temper('Solarban60 6mm') == 'n/a'
+    assert default_temper('SolarCoat 4mm') == 'n/a'
+    uploaded = _upload(client, text)
+    assert uploaded.status_code == 200, uploaded.get_json()
+    body = uploaded.get_json()
+    shown = body['blocks'][0]
+    assert [lite['product'] for lite in shown['lites']] == [
+        'Solarban60 VT 6mm', 'SolarCoat 4mm', 'Clear Glass 6mm',
+    ]
+    assert [lite['temper'] for lite in shown['lites']] == ['yes', 'n/a', 'n/a']
+    assert shown['tempered'] is False
+    assert sum(line['qty'] for line in shown['lines']) == 2
+    assert any(line.get('clear_vitro_note') == CLEAR_VITRO_REQUIRED for line in shown['lines'])
+    page = client.get('/quotes').get_data(as_text=True)
+    assert 'data-clear-vitro' in page
+    assert CLEAR_VITRO_REQUIRED in page
+    spacer = 'Superspacer 18mm / sqf'
+    preview = client.post(f"/api/orgadata-imports/{body['id']}/preview", json={
+        'customer_id': 'open-windows',
+        'blocks': [{
+            'lites': [
+                {'product': 'Solarban60 VT 6mm', 'temper': 'yes'},
+                {'product': 'SolarCoat 4mm', 'temper': 'n/a'},
+                {'product': 'Clear Glass 6mm', 'temper': 'n/a'},
+            ],
+            'spacers': [{'product': spacer}, {'product': spacer}],
+        }],
+    })
+    assert preview.status_code == 200, preview.get_json()
+    built = preview.get_json()['blocks'][0]
+    assert built['computed_thickness_mm'] == 52
+    assert built['thickness_mismatch'] is False
+    assert built['igu_name'].startswith('52 (2 1/16") - 6mmSolarban60 VT Tempered +')
+    assert '4mmSolarCoat' in built['igu_name']
+    assert '6mmClear Glass' in built['igu_name']
+    assert 'Tempered +18mm' in built['igu_name'] or '6mmSolarban60 VT Tempered +' in built['igu_name']
+    created = client.post(f"/api/orgadata-imports/{body['id']}/quote", json={
+        'customer_id': 'open-windows',
+        'blocks': [{
+            'lites': [
+                {'product': 'Solarban60 VT 6mm', 'temper': 'yes'},
+                {'product': 'SolarCoat 4mm', 'temper': 'n/a'},
+                {'product': 'Clear Glass 6mm', 'temper': 'n/a'},
+            ],
+            'spacers': [{'product': spacer}, {'product': spacer}],
+        }],
+    })
+    assert created.status_code == 200, created.get_json()
+    stored = next(row for row in load_quotes() if row['id'] == created.get_json()['id'])
+    assert CLEAR_VITRO_REQUIRED in stored['items'][0]['remarks']
+    import documents
+    assert CLEAR_VITRO_REQUIRED in documents.line_description(stored['items'][0])
+
+
 def test_scanned_and_other_pdfs_are_rejected(client):
     write_user('admin@test.com', 'admin')
     login(client, 'admin@test.com')

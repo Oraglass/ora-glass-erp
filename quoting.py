@@ -367,6 +367,30 @@ def reprice_size_line(spec, pcs, tier, currency, pricing, tiers, fx_rate=None, *
     }
 
 
+def default_temper(name):
+    """The temper the quote form selects when this glass is chosen.
+
+    The form in templates/quotes.html (updateTemper) offers Tempered as the
+    selected value only when the glass can be tempered and cannot be annealed.
+    A name containing " vt" (Solarban60 VT) or "q-" (LoE Q) cannot be annealed,
+    so it defaults to Tempered. Clear, SolarCoat, bronze, sandblast, and II EZP
+    can be annealed, so they stay Annealed. The import used to ignore this and
+    leave every lite Annealed unless the PDF contained the word Tempered.
+    """
+    text = str(name or '').strip().lower()
+    if not text or text == 'n/a':
+        return 'n/a'
+    is_q = 'q-' in text
+    is_vt = ' vt' in text
+    can_temper = is_q or is_vt or any(
+        token in text for token in ('clear', 'solarcoat', 'bronze', 'ezp', 'sandblast')
+    )
+    can_anneal = not is_q and not is_vt and 'i89' not in text
+    if can_temper and not can_anneal:
+        return 'yes'
+    return 'n/a'
+
+
 def glass_family(name):
     """Shared key for an annealed product and its temperable twin (II EZP, Q-, VT)."""
     text = str(name or '')
@@ -507,6 +531,7 @@ def clear_vitro_label(name):
 
 
 CLEAR_VITRO_REMARK = 'Clear Vitro'
+CLEAR_VITRO_REQUIRED = 'Size exceeds regular clear limit, Clear Vitro required'
 _LARGE_CLEAR = re.compile(r'(?i)^clear glass \d+mm large$')
 
 
@@ -517,14 +542,52 @@ def uses_clear_vitro(spec):
     return any(_LARGE_CLEAR.match(str(spec.get(key) or '').strip()) for key in ('glass1', 'glass2', 'glass3'))
 
 
-def with_clear_vitro_remark(remarks, spec):
-    """Append Clear Vitro to existing remarks. Leave the text alone when it is already there."""
+def _sheet_by_name(pricing):
+    sheets = {}
+    for row in pricing or []:
+        if not isinstance(row, dict):
+            continue
+        name = row.get('name')
+        size = row.get('sheet_size') or ''
+        if name and size:
+            sheets[name] = size
+    return sheets
+
+
+def _pricing_rows():
+    import pricing_catalog
+    return pricing_catalog.calc_options().get('pricing') or []
+
+
+def oversized_clear_lites(spec, pricing=None):
+    """Regular clear lites that do not fit the sheet. Large and Jumbo clear do not."""
+    if not isinstance(spec, dict):
+        return []
+    sheets = _sheet_by_name(pricing if pricing is not None else _pricing_rows())
+    found = []
+    for key in ('glass1', 'glass2', 'glass3'):
+        name = spec.get(key)
+        if exceeds_regular_clear_limit(
+            name, sheets.get(name), spec.get('width'), spec.get('height'), spec.get('unit') or 'in',
+        ):
+            found.append(name)
+    return found
+
+
+def with_clear_vitro_remark(remarks, spec, pricing=None):
+    """Keep the Clear Vitro note on a line.
+
+    A large clear sheet appends "Clear Vitro". A regular clear lite that is
+    bigger than its sheet keeps "Size exceeds regular clear limit, Clear Vitro
+    required", the same sentence as the size calculator.
+    """
     text = str(remarks or '').strip()
-    if not uses_clear_vitro(spec):
-        return text
-    if re.search(r'(?i)(?<!\w)clear vitro(?!\w)', text):
-        return text
-    return f'{text} {CLEAR_VITRO_REMARK}'.strip() if text else CLEAR_VITRO_REMARK
+    if uses_clear_vitro(spec):
+        if not re.search(r'(?i)(?<!\w)clear vitro(?!\w)', text):
+            text = f'{text} {CLEAR_VITRO_REMARK}'.strip() if text else CLEAR_VITRO_REMARK
+    if oversized_clear_lites(spec, pricing) and CLEAR_VITRO_REQUIRED.casefold() not in text.casefold():
+        text = f'{text} {CLEAR_VITRO_REQUIRED}'.strip() if text else CLEAR_VITRO_REQUIRED
+    return text
 
 
 def clear_vitro_for(name, names):

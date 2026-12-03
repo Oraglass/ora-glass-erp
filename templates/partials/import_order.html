@@ -178,7 +178,7 @@
         + '<td>' + spacerCell + '</td>'
         + '<td><label><input type="checkbox" data-field="irregular"' + (line.irregular_shape ? ' checked' : '') + '> Irregular</label></td>'
         + '<td class="import-price">' + esc(price) + '</td>'
-        + '<td><button type="button" class="mini" data-remove="' + index + '">Remove</button><div class="import-note">' + esc((line.errors || []).join(' ')) + '</div></td></tr>';
+        + '<td><button type="button" class="mini" data-remove="' + index + '">Remove</button><div class="import-note">' + esc((line.errors || []).join(' ')) + '</div>' + (line.clear_vitro_note ? '<p class="import-error" data-clear-vitro>' + esc(line.clear_vitro_note) + '</p>' : '') + '</td></tr>';
     }).join('');
   }
   function showResult(data) {

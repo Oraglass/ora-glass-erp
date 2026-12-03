@@ -81,6 +81,53 @@ def test_size_tab_holds_the_price_until_clear_vitro_is_chosen(client):
     assert priced.get_json()['price_sqf'] > 0
 
 
+def test_excel_and_csv_imports_note_oversized_clear_and_keep_it(client):
+    import io
+    from quoting import CLEAR_VITRO_REQUIRED
+    from storage import load_quotes
+    from tests.test_order_import import _template, _upload
+    write_user('admin@oraglass.us', 'admin')
+    write_user('lee@harbor.example', 'customer', customer_id='harbor', customer_name='Harbor Glass')
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    _template(client, {
+        'customer_id': 'harbor',
+        'name': 'Harbor sheet',
+        'kind': 'excel',
+        'unit': 'in',
+        'header_row': 1,
+        'columns': {'width': 'Width', 'height': 'Height', 'qty': 'Qty', 'glass': 'Glass', 'spacer': 'Spacer', 'mark': 'Mark'},
+    })
+    csv_text = 'Mark,Width,Height,Qty,Glass,Spacer\nW1,160,100,1,Clear Glass 6mm,\n'
+    uploaded = _upload(client, 'oversized.csv', csv_text.encode(), customer_id='harbor')
+    assert uploaded.status_code == 200, uploaded.get_json()
+    line = uploaded.get_json()['lines'][0]
+    assert line['glass_product'] == 'Clear Glass 6mm'
+    assert line['clear_vitro_note'] == CLEAR_VITRO_REQUIRED
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = 'Orders'
+    sheet.append(['Mark', 'Width', 'Height', 'Qty', 'Glass', 'Spacer'])
+    sheet.append(['W9', 20, 30, 1, 'Clear Glass 6mm', ''])
+    payload = io.BytesIO()
+    book.save(payload)
+    small = _upload(client, 'small.xlsx', payload.getvalue(), customer_id='harbor')
+    assert small.status_code == 200, small.get_json()
+    assert small.get_json()['lines'][0]['clear_vitro_note'] == ''
+    created = client.post(f"/api/order-imports/{uploaded.get_json()['id']}/quote", json={
+        'currency': 'usd',
+        'project': 'Wide clear',
+        'lines': [{
+            'mark': 'W1', 'width': 160, 'height': 100, 'qty': 1,
+            'glass_product': 'Clear Glass 6mm', 'glass_name': 'Clear Glass 6mm',
+        }],
+    })
+    assert created.status_code == 200, created.get_json()
+    stored = next(row for row in load_quotes() if row['id'] == created.get_json()['id'])
+    assert stored['items'][0]['remarks'] == CLEAR_VITRO_REQUIRED
+    import documents
+    assert CLEAR_VITRO_REQUIRED in documents.line_description(stored['items'][0])
+
+
 def test_clear_vitro_remark_is_appended_and_exported(client):
     write_user('admin@oraglass.us', 'admin')
     assert login(client, 'admin@oraglass.us').status_code == 302
