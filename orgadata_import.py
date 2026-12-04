@@ -460,37 +460,22 @@ def _table_excerpt(lines):
     return text
 
 
-def _apply_igu_temper(block):
-    """Copy per-lite Tempered words from a plus-joined IGU name onto these lites.
+def _pdf_says_vt(source):
+    """VT as its own word. STV in a job code is not VT."""
+    return bool(re.search(r'(?i)(?<![A-Za-z])vt(?![A-Za-z])', str(source or '')))
 
-    The short block name often has no Tempered word. The printed IGU line does,
-    one word on each lite, and that is the tempered signal for that lite.
+
+def _pdf_says_tempered(source):
+    return bool(re.search(r'(?i)\btempered\b', str(source or '')))
+
+
+def _pdf_lite_marked(source):
+    """Tempered only when this lite's own PDF text says VT or Tempered.
+
+    The IGU name shown in the preview is built from the ERP selection. It is
+    not PDF text and must not be read back as the tempered signal.
     """
-    lites = block.get('lites') or []
-    if not lites:
-        return
-    pieces = [block.get('name') or ''] + list(block.get('source_lines') or [])
-    pieces = [part for part in pieces if part and part.strip()]
-    found = []
-    candidates = list(pieces)
-    for index in range(len(pieces) - 1):
-        candidates.append(f'{pieces[index]} {pieces[index + 1]}')
-    for index in range(len(pieces) - 2):
-        candidates.append(' '.join(pieces[index:index + 3]))
-    for candidate in candidates:
-        if '+' not in candidate or 'mm' not in candidate.casefold():
-            continue
-        parsed = parse_igu_description(candidate)
-        if not parsed or len(parsed.get('lites') or []) != len(lites):
-            continue
-        found = parsed['lites']
-        break
-    if not found:
-        return
-    for lite, marked in zip(lites, found):
-        lite['tempered'] = bool(marked.get('tempered'))
-        if marked.get('source') and ' vt' in f" {marked.get('source')} ".casefold():
-            lite['source'] = marked['source']
+    return _pdf_says_vt(source) or _pdf_says_tempered(source)
 
 
 def _blank_block():
@@ -631,7 +616,8 @@ def parse_text(text):
             block['warnings'].append('The glass name could not be split into the thicknesses on this block.')
             lites = [{'thickness_mm': mm, 'source': block['name']} for mm in panes[::2]]
         block['lites'] = lites
-        _apply_igu_temper(block)
+        for lite in lites:
+            lite['tempered'] = _pdf_lite_marked(lite.get('source'))
         if not block['lines']:
             excerpt = _table_excerpt(block.get('source_lines') or [])
             note = 'This glass block has no size rows.'
@@ -687,18 +673,26 @@ def _clear_product(thickness, names):
     return ''
 
 
+def _is_temper_twin(name):
+    from quoting import default_temper
+    return default_temper(name) == 'yes' or _pdf_says_vt(name)
+
+
 def _choose_family_hit(hits, tempered):
-    """Plain Solarban 60 stays the annealable row. A tempered lite uses the VT twin."""
-    from quoting import default_temper, glass_family
+    """Plain Solarban 60 stays Solarban60. VT is used only when the PDF says so."""
+    from quoting import glass_family
     if len(hits) == 1:
-        return hits[0]
+        only = hits[0]
+        if _is_temper_twin(only) and not tempered:
+            return ''
+        return only
     families = {}
     for name in hits:
         families.setdefault(glass_family(name), []).append(name)
     if len(families) != 1:
         return ''
     group = next(iter(families.values()))
-    twins = [name for name in group if default_temper(name) == 'yes']
+    twins = [name for name in group if _is_temper_twin(name)]
     plains = [name for name in group if name not in twins]
     if tempered and len(twins) == 1:
         return twins[0]
@@ -756,25 +750,30 @@ def _family_at(product, thickness, names):
 def match_glass(source, thickness, names, aliases, tempered=False):
     """One ERP glass, or blank when the source is not a confident price-list match.
 
-    A name that already says VT stays on the temper-only row. Plain Solarban 60
-    stays on Solarban60 unless this lite is marked Tempered, in which case the
-    VT twin is the tempered product.
+    Plain Solarban 60 and Solarban60 stay on Solarban60 and Annealed. Solarban60
+    VT is used only when this lite's PDF text itself says VT or Tempered. A
+    remembered alias that points at VT is ignored unless the PDF says that.
+    If the regular product is missing, the lite stays unmatched.
     """
+    marked = bool(tempered) or _pdf_lite_marked(source)
     saved = (aliases or {}).get(glass_alias_key(source)) or ''
+    if saved and _is_temper_twin(saved) and not marked:
+        saved = ''
     if saved:
         known = next((name for name in names if name.casefold() == str(saved).casefold()), '')
+        if known and _is_temper_twin(known) and not marked:
+            known = ''
         if known and _thickness_of(known) == thickness:
             return known
         if known:
             moved = _family_at(known, thickness, names)
-            if moved:
+            if moved and not (_is_temper_twin(moved) and not marked):
                 return moved
     text = _norm(source)
     text = _collapse(' '.join(part for part in text.split() if part not in _MAKERS))
     if text in _CLEAR:
         return _clear_product(thickness, names)
-    explicit_vt = bool(re.search(r'\bvt\b', text, re.IGNORECASE))
-    return _token_product(source, thickness, names, tempered=tempered or explicit_vt)
+    return _token_product(source, thickness, names, tempered=marked)
 
 
 def parse_igu_description(text):
@@ -856,7 +855,7 @@ def match_igu_description(text, glass_names, spacer_names, aliases=None):
             'source': lite['source'],
             'thickness_mm': lite['thickness_mm'],
             'product': product,
-            'temper': _lite_temper(product, marked),
+            'temper': _lite_temper(product, lite['source'], marked),
             'matched': bool(product),
         })
         if not product:
@@ -883,14 +882,15 @@ def match_igu_description(text, glass_names, spacer_names, aliases=None):
     }
 
 
-def _lite_temper(product, lite_tempered):
-    """A Tempered lite is tempered. A VT or Q product is temper-only even without that word."""
-    from quoting import default_temper
-    if lite_tempered:
+def _lite_temper(product, source, lite_tempered):
+    """Annealed unless this lite's PDF text says VT or Tempered.
+
+    The product name is not a signal. Choosing Solarban60 VT by mistake must
+    not then flip the selector to Tempered.
+    """
+    if lite_tempered or _pdf_lite_marked(source):
         return 'yes'
-    if not product:
-        return 'n/a'
-    return default_temper(product)
+    return 'n/a'
 
 
 def match_spacer(source, gap, names, aliases):
@@ -929,22 +929,29 @@ def map_document(document, glass_names, spacer_names, aliases=None):
         item['warnings'] = list(block.get('warnings') or [])
         lites = []
         for lite in block.get('lites') or []:
-            marked = lite.get('tempered')
-            if marked is None:
-                marked = bool(block.get('tempered'))
+            source = lite.get('source') or ''
+            marked = bool(lite.get('tempered')) or _pdf_lite_marked(source) or bool(block.get('tempered'))
             product = match_glass(
-                lite.get('source'), lite.get('thickness_mm'), glass_names, aliases.get('glass'),
-                tempered=bool(marked),
+                source, lite.get('thickness_mm'), glass_names, aliases.get('glass'),
+                tempered=marked,
             )
+            if product and _is_temper_twin(product) and not marked:
+                product = ''
             lites.append({
-                'source': lite.get('source') or '',
+                'source': source,
                 'thickness_mm': lite.get('thickness_mm'),
                 'product': product,
-                'temper': _lite_temper(product, bool(marked)),
+                'temper': _lite_temper(product, source, marked),
                 'matched': bool(product),
             })
             if not product:
-                item['warnings'].append(f'Choose an ERP glass for {lite.get("source") or "this lite"}.')
+                if re.search(r'(?i)solarban\s*60', source) and not marked:
+                    item['warnings'].append(
+                        f'No regular Solarban60 {lite.get("thickness_mm")}mm product for {source}. '
+                        'Solarban60 VT was not used because the PDF does not say VT or Tempered.'
+                    )
+                else:
+                    item['warnings'].append(f'Choose an ERP glass for {source or "this lite"}.')
         spacers = []
         gaps = list(block.get('gaps') or [])
         for index, gap in enumerate(gaps):
