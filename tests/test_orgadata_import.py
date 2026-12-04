@@ -676,31 +676,43 @@ def test_compact_triple_keeps_plain_solarban_annealed_and_notes_clear_vitro(clie
     assert CLEAR_VITRO_REQUIRED in documents.line_description(stored['items'][0])
 
 
-IGU_LINE = (
+GENERATED_IGU = (
     '52 (2 1/16") - 6mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)'
     '+4mmSolarCoat Tempered +18mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered'
 )
 
 
-def test_igu_name_tempers_each_lite_and_selects_the_vt_twin():
-    from orgadata_import import map_document
+def test_plain_solarban_60_stays_annealed_and_ignores_the_generated_igu_name():
+    """The Derek block name has no VT and no Tempered. The preview IGU line is not PDF text."""
+    from orgadata_import import glass_alias_key, map_document, match_glass
     import pricing_catalog
-    text = Path('tests/fixtures/orgadata_compact_triple.txt').read_text().replace(
-        'Thickness: 6/18/4/18/6 = 52 mm   Spacer: Aluminium/Steel',
-        'Thickness: 6/18/4/18/6 = 52 mm   Spacer: Aluminium/Steel\n' + IGU_LINE,
-    )
-    parsed = parse_text(text)
-    block = parsed['blocks'][0]
-    assert block['tempered'] is False
-    assert [lite.get('tempered') for lite in block['lites']] == [True, True, True]
     glass = [row['name'] for row in pricing_catalog.material_lists()[0]]
     spacers = [row['name'] for row in pricing_catalog.material_lists()[1]]
-    mapped = map_document(parsed, glass, spacers, {})
+    assert 'Solarban60 6mm' in glass
+    text = Path('tests/fixtures/orgadata_compact_triple.txt').read_text()
+    text += '\n' + GENERATED_IGU + '\n'
+    parsed = parse_text(text)
+    block = parsed['blocks'][0]
+    assert block['name'] == '6Solarban 60-18-4SolarCoat-18- 6Clear'
+    assert block['tempered'] is False
+    mapped = map_document(parsed, glass, spacers, {
+        'glass': {glass_alias_key('Solarban 60'): 'Solarban60 VT 6mm'},
+        'spacer': {},
+    })
     lites = mapped['blocks'][0]['lites']
     assert [lite['product'] for lite in lites] == [
-        'Solarban60 VT 6mm', 'SolarCoat 4mm', 'Clear Glass 6mm',
+        'Solarban60 6mm', 'SolarCoat 4mm', 'Clear Glass 6mm',
     ]
-    assert [lite['temper'] for lite in lites] == ['yes', 'yes', 'yes']
+    assert [lite['temper'] for lite in lites] == ['n/a', 'n/a', 'n/a']
+    assert all('VT' not in (lite['product'] or '') for lite in lites)
+    assert match_glass('Solarban60 VT', 6, glass, {}) == 'Solarban60 VT 6mm'
+    assert match_glass('Solarban 60 Tempered', 6, glass, {}) == 'Solarban60 VT 6mm'
+    without_plain = [name for name in glass if name != 'Solarban60 6mm']
+    missed = map_document(parse_text(Path('tests/fixtures/orgadata_compact_triple.txt').read_text()), without_plain, spacers, {})
+    first = missed['blocks'][0]['lites'][0]
+    assert first['product'] == ''
+    assert first['temper'] == 'n/a'
+    assert any('Solarban60 VT was not used' in warning for warning in missed['blocks'][0]['warnings'])
 
 
 def test_size_rows_survive_a_split_table_inch_fractions_and_a_bare_id_header():
