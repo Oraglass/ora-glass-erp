@@ -601,8 +601,8 @@ def test_customer_fx_is_hidden_and_operations_see_only_their_quote(client):
     assert denied.status_code == 404
 
 
-def test_compact_triple_defaults_the_vt_lite_to_tempered_and_notes_clear_vitro(client):
-    """6Solarban 60-18-4SolarCoat-18- 6Clear is a 52 mm triple, and Solarban60 VT cannot be annealed."""
+def test_compact_triple_keeps_plain_solarban_annealed_and_notes_clear_vitro(client):
+    """Plain Solarban 60 is the annealable 6 mm row. VT is only for a tempered lite."""
     from quoting import CLEAR_VITRO_REQUIRED, default_temper
     write_user('admin@test.com', 'admin')
     _open_windows()
@@ -629,9 +629,9 @@ def test_compact_triple_defaults_the_vt_lite_to_tempered_and_notes_clear_vitro(c
     body = uploaded.get_json()
     shown = body['blocks'][0]
     assert [lite['product'] for lite in shown['lites']] == [
-        'Solarban60 VT 6mm', 'SolarCoat 4mm', 'Clear Glass 6mm',
+        'Solarban60 6mm', 'SolarCoat 4mm', 'Clear Glass 6mm',
     ]
-    assert [lite['temper'] for lite in shown['lites']] == ['yes', 'n/a', 'n/a']
+    assert [lite['temper'] for lite in shown['lites']] == ['n/a', 'n/a', 'n/a']
     assert shown['tempered'] is False
     assert sum(line['qty'] for line in shown['lines']) == 2
     assert any(line.get('clear_vitro_note') == CLEAR_VITRO_REQUIRED for line in shown['lines'])
@@ -674,6 +674,80 @@ def test_compact_triple_defaults_the_vt_lite_to_tempered_and_notes_clear_vitro(c
     assert CLEAR_VITRO_REQUIRED in stored['items'][0]['remarks']
     import documents
     assert CLEAR_VITRO_REQUIRED in documents.line_description(stored['items'][0])
+
+
+IGU_LINE = (
+    '52 (2 1/16") - 6mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)'
+    '+4mmSolarCoat Tempered +18mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered'
+)
+
+
+def test_igu_name_tempers_each_lite_and_selects_the_vt_twin():
+    from orgadata_import import map_document
+    import pricing_catalog
+    text = Path('tests/fixtures/orgadata_compact_triple.txt').read_text().replace(
+        'Thickness: 6/18/4/18/6 = 52 mm   Spacer: Aluminium/Steel',
+        'Thickness: 6/18/4/18/6 = 52 mm   Spacer: Aluminium/Steel\n' + IGU_LINE,
+    )
+    parsed = parse_text(text)
+    block = parsed['blocks'][0]
+    assert block['tempered'] is False
+    assert [lite.get('tempered') for lite in block['lites']] == [True, True, True]
+    glass = [row['name'] for row in pricing_catalog.material_lists()[0]]
+    spacers = [row['name'] for row in pricing_catalog.material_lists()[1]]
+    mapped = map_document(parsed, glass, spacers, {})
+    lites = mapped['blocks'][0]['lites']
+    assert [lite['product'] for lite in lites] == [
+        'Solarban60 VT 6mm', 'SolarCoat 4mm', 'Clear Glass 6mm',
+    ]
+    assert [lite['temper'] for lite in lites] == ['yes', 'yes', 'yes']
+
+
+def test_size_rows_survive_a_split_table_inch_fractions_and_a_bare_id_header():
+    split = """
+Open Windows / Richmond BC
+Date: 2026-12-02
+Glass/Panel Order
+Project name: AF30.0019.STV.0.Derek    Job number: 2025-00156
+Person in Charge: Derek
+Glass
+Name: 6Solarban 60-18-4SolarCoat-18- 6Clear
+Configuration: 6+4+6mm
+Thickness: 6/18/4/18/6 = 52 mm   Spacer: Aluminium/Steel
+Position / Number Quantity Width [mm] Height [mm]
+ID
+W01 / 1
+2
+4,000
+2,500
+Sum: 2
+Sum Quantity: 2 Pcs
+"""
+    parsed = parse_text(split)
+    row = parsed['blocks'][0]['lines'][0]
+    assert row['floor'] == 'W01 / 1'
+    assert row['qty'] == 2
+    assert row['width_mm'] == 4000
+    assert row['height_mm'] == 2500
+    assert parsed['warnings'] == []
+    assert parsed['blocks'][0]['warnings'] == []
+
+    inches = split.replace(
+        'W01 / 1\n2\n4,000\n2,500',
+        'W01 / 1    2    157 1/2"    98 7/16"',
+    )
+    inch_row = parse_text(inches)['blocks'][0]['lines'][0]
+    assert inch_row['qty'] == 2
+    assert inch_row['width_mm'] == round(157.5 * 25.4, 2)
+    assert inch_row['height_mm'] == round((98 + 7 / 16) * 25.4, 2)
+
+    missing = split.replace('W01 / 1\n2\n4,000\n2,500\n', '')
+    missed = parse_text(missing)
+    warning = ' '.join(missed['blocks'][0]['warnings'])
+    assert 'no size rows' in warning
+    assert 'Text near the size table' in warning
+    assert 'ID' in warning
+    assert 'Sum Quantity: 2 Pcs' in warning
 
 
 def test_scanned_and_other_pdfs_are_rejected(client):

@@ -63,6 +63,67 @@ def _number(token):
     return float(str(token).replace(',', '').replace(' ', ''))
 
 
+_DIM = (
+    r'(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?'
+    r'(?:\s*-\s*\d+\s*/\s*\d+|\s+\d+\s*/\s*\d+)?'
+    r'\s*(?:"|″|”)?'
+)
+_ROW_LOOSE_RE = re.compile(
+    r'^(?:(?P<floor>[A-Za-z][A-Za-z0-9.]{0,16}\s*/\s*\d+)\s+)?'
+    r'(?P<qty>\d{1,4})\s+'
+    r'(?P<width>' + _DIM + r')\s+'
+    r'(?P<height>' + _DIM + r')(?:\s|$)',
+    re.IGNORECASE,
+)
+_FLOOR_ONLY_RE = re.compile(r'^[A-Za-z][A-Za-z0-9.]{0,16}\s*/\s*\d+\s*$')
+_LONE_DIM_RE = re.compile(r'^' + _DIM + r'$', re.IGNORECASE)
+
+
+def _measure_mm(token):
+    """A millimetre number, or an inch fraction such as 47 1/4 or 47-1/4\"."""
+    text = _collapse(token).replace('″', '"').replace('”', '"')
+    fraction = re.search(r'(\d+)\s*/\s*(\d+)', text)
+    if fraction:
+        den = int(fraction.group(2)) or 1
+        head = text[:fraction.start()].replace('"', '').replace(',', '')
+        whole_match = re.search(r'(\d+(?:\.\d+)?)\s*$', head)
+        whole = float(whole_match.group(1)) if whole_match else 0.0
+        inches = whole + int(fraction.group(1)) / den
+        return round(inches * 25.4, 2)
+    return _number(text.replace('"', ''))
+
+
+def _usable_size(width, height):
+    try:
+        return float(width) >= 50 and float(height) >= 50
+    except (TypeError, ValueError):
+        return False
+
+
+def _parse_size_line(line):
+    """One size row. Width and height may be millimetres or inch fractions."""
+    match = _ROW_RE.match(line) or _ROW_LOOSE_RE.match(line)
+    if not match:
+        return None
+    width = _measure_mm(match.group('width'))
+    height = _measure_mm(match.group('height'))
+    if not _usable_size(width, height):
+        return None
+    try:
+        qty = int(match.group('qty'))
+    except (TypeError, ValueError):
+        return None
+    if qty < 1 or qty > 10000:
+        return None
+    floor = match.group('floor') if 'floor' in match.groupdict() else ''
+    return {
+        'floor': _floor(floor) if floor else '',
+        'qty': qty,
+        'width_mm': width,
+        'height_mm': height,
+    }
+
+
 def _floor(value):
     text = _collapse(value)
     return re.sub(r'\s*/\s*', ' / ', text)
@@ -151,25 +212,67 @@ def _lines_from_words(words):
     return [' '.join(row['words']) for row in rows]
 
 
-def read_pdf_text(path):
-    """Layout text from a text PDF. A PDF with no text layer is refused."""
+def _pdftotext(path, mode):
+    import shutil
+    import subprocess
+    binary = shutil.which('pdftotext')
+    if not binary:
+        return ''
+    try:
+        out = subprocess.check_output(
+            [binary, mode, '-enc', 'UTF-8', path, '-'],
+            stderr=subprocess.DEVNULL, timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    return out.decode('utf-8', errors='replace')
+
+
+def read_pdf_texts(path):
+    """Layout text, raw text, and word boxes. A PDF with no text layer is refused.
+
+    pdftotext -layout keeps the table in rows. -raw and pdfplumber's plain
+    extract follow the file order, which is sometimes the only place a size
+    row survives. The caller keeps whichever read finds the size rows.
+    """
     import pdfplumber
 
-    pages = []
+    texts = []
+    for mode in ('-layout', '-raw'):
+        extracted = _pdftotext(path, mode)
+        if extracted.strip():
+            texts.append(extracted)
     saw_text = False
     with pdfplumber.open(path) as pdf:
         if not pdf.pages:
             raise OrgadataImportError('The PDF has no pages.')
+        layout_pages = []
+        raw_pages = []
+        word_pages = []
         for page in pdf.pages:
+            layout = page.extract_text(layout=True) or ''
+            raw = page.extract_text(layout=False) or ''
             words = page.extract_words(use_text_flow=False, keep_blank_chars=False) or []
             if not words and page.chars:
                 words = _words_from_chars(page.chars)
-            if words or page.chars:
+            if layout.strip() or raw.strip() or words or page.chars:
                 saw_text = True
-            pages.append(_lines_from_words(words))
-    if not saw_text:
+            layout_pages.append(layout)
+            raw_pages.append(raw)
+            word_pages.append('\n'.join(_lines_from_words(words)))
+    if not saw_text and not texts:
         raise OrgadataImportError(SCANNED_MESSAGE)
-    return '\n'.join(line for page in pages for line in page)
+    for pages in (layout_pages, raw_pages, word_pages):
+        text = '\n'.join(page for page in pages if page)
+        if text.strip():
+            texts.append(text)
+    return texts
+
+
+def read_pdf_text(path):
+    """Layout text from a text PDF. A PDF with no text layer is refused."""
+    texts = read_pdf_texts(path)
+    return texts[0] if texts else ''
 
 
 def _words_from_chars(chars):
@@ -190,7 +293,24 @@ def _words_from_chars(chars):
 
 
 def parse_pdf(path):
-    return parse_text(read_pdf_text(path))
+    """Parse every text read of the PDF and keep the one with the most size rows."""
+    texts = read_pdf_texts(path)
+    best = None
+    best_rows = -1
+    failure = None
+    for text in texts:
+        try:
+            document = parse_text(text)
+        except OrgadataImportError as exc:
+            failure = exc
+            continue
+        rows = sum(len(block.get('lines') or []) for block in document.get('blocks') or [])
+        if rows > best_rows:
+            best = document
+            best_rows = rows
+    if best is None:
+        raise failure or OrgadataImportError(SCANNED_MESSAGE)
+    return best
 
 
 def _pane_parts(thickness):
@@ -273,6 +393,90 @@ def _lites_from_name(name, panes):
     for lite, expected in zip(lites, glass_mm):
         lite['thickness_mm'] = expected
     return lites, prefix
+
+
+def _take_size_line(block, line):
+    """Accept a size row on one line, or a floor, quantity, and two sizes on separate lines."""
+    pending = block.setdefault('_pending', {'floor': '', 'qty': None, 'dims': []})
+    parsed = _parse_size_line(line)
+    if parsed:
+        if not parsed['floor'] and pending.get('floor'):
+            parsed['floor'] = pending['floor']
+        block['lines'].append(parsed)
+        block['_pending'] = {'floor': '', 'qty': None, 'dims': []}
+        return True
+    if _FLOOR_ONLY_RE.match(line):
+        block['_pending'] = {'floor': _floor(line), 'qty': None, 'dims': []}
+        return True
+    if pending.get('floor') and pending.get('qty') is None and re.fullmatch(r'\d{1,4}', line):
+        pending['qty'] = int(line)
+        return True
+    if pending.get('qty') and _LONE_DIM_RE.match(line):
+        measured = _measure_mm(line)
+        pending.setdefault('dims', []).append(measured)
+        if len(pending['dims']) >= 2 and _usable_size(pending['dims'][0], pending['dims'][1]):
+            block['lines'].append({
+                'floor': pending.get('floor') or '',
+                'qty': pending['qty'],
+                'width_mm': pending['dims'][0],
+                'height_mm': pending['dims'][1],
+            })
+            block['_pending'] = {'floor': '', 'qty': None, 'dims': []}
+        return True
+    return False
+
+
+def _table_excerpt(lines):
+    """The lines around the size table, so a missed layout can be read in the preview."""
+    keys = ('position', 'quantity', 'width', 'height', 'sum:', 'sum quantity', ' id', 'id')
+    indexes = []
+    for index, line in enumerate(lines or []):
+        folded = f' {line.casefold()} '
+        if any(key in folded for key in keys):
+            indexes.append(index)
+    if not indexes:
+        chosen = list(lines or [])[:30]
+    else:
+        start = max(0, min(indexes) - 1)
+        end = min(len(lines), max(indexes) + 20)
+        chosen = list(lines)[start:end]
+    text = '\n'.join(chosen).strip()
+    if len(text) > 1200:
+        text = text[:1200].rstrip() + '…'
+    return text
+
+
+def _apply_igu_temper(block):
+    """Copy per-lite Tempered words from a plus-joined IGU name onto these lites.
+
+    The short block name often has no Tempered word. The printed IGU line does,
+    one word on each lite, and that is the tempered signal for that lite.
+    """
+    lites = block.get('lites') or []
+    if not lites:
+        return
+    pieces = [block.get('name') or ''] + list(block.get('source_lines') or [])
+    pieces = [part for part in pieces if part and part.strip()]
+    found = []
+    candidates = list(pieces)
+    for index in range(len(pieces) - 1):
+        candidates.append(f'{pieces[index]} {pieces[index + 1]}')
+    for index in range(len(pieces) - 2):
+        candidates.append(' '.join(pieces[index:index + 3]))
+    for candidate in candidates:
+        if '+' not in candidate or 'mm' not in candidate.casefold():
+            continue
+        parsed = parse_igu_description(candidate)
+        if not parsed or len(parsed.get('lites') or []) != len(lites):
+            continue
+        found = parsed['lites']
+        break
+    if not found:
+        return
+    for lite, marked in zip(lites, found):
+        lite['tempered'] = bool(marked.get('tempered'))
+        if marked.get('source') and ' vt' in f" {marked.get('source')} ".casefold():
+            lite['source'] = marked['source']
 
 
 def _blank_block():
@@ -366,20 +570,20 @@ def parse_text(text):
             block['spacer_source'] = _collapse(line.split(':', 1)[1])
             continue
         if collecting_name and not line.lower().startswith('position'):
-            if _ROW_RE.match(line) or _SUM_RE.match(line):
+            igu_line = '+' in line and 'mm' in line.casefold() and parse_igu_description(line)
+            if _parse_size_line(line) or _SUM_RE.match(line) or _FLOOR_ONLY_RE.match(line) or igu_line:
                 collecting_name = False
             else:
                 block['name'] = _collapse(f"{block['name']} {line}")
+                block.setdefault('source_lines', []).append(line)
                 continue
-        row_match = _ROW_RE.match(line)
-        if row_match:
+        block.setdefault('source_lines', []).append(line)
+        if line.casefold() in {'id', 'position', 'number'} or line.casefold().startswith('position /'):
             collecting_name = False
-            block['lines'].append({
-                'floor': _floor(row_match.group('floor')),
-                'qty': int(row_match.group('qty')),
-                'width_mm': _number(row_match.group('width')),
-                'height_mm': _number(row_match.group('height')),
-            })
+            continue
+        taken = _take_size_line(block, line)
+        if taken:
+            collecting_name = False
             continue
         sum_match = _SUM_RE.match(line)
         if sum_match:
@@ -413,8 +617,13 @@ def parse_text(text):
             block['warnings'].append('The glass name could not be split into the thicknesses on this block.')
             lites = [{'thickness_mm': mm, 'source': block['name']} for mm in panes[::2]]
         block['lites'] = lites
+        _apply_igu_temper(block)
         if not block['lines']:
-            block['warnings'].append('This glass block has no size rows.')
+            excerpt = _table_excerpt(block.get('source_lines') or [])
+            note = 'This glass block has no size rows.'
+            if excerpt:
+                note += ' Text near the size table:\n' + excerpt
+            block['warnings'].append(note)
         got = sum(row['qty'] for row in block['lines'])
         total_qty += got
         if block['sum_qty'] is not None and got != block['sum_qty']:
@@ -429,6 +638,8 @@ def parse_text(text):
             block['warnings'].append(
                 f'Thickness parts add up to {sum(panes)} mm, not {overall} mm.'
             )
+        block.pop('source_lines', None)
+        block.pop('_pending', None)
     if document['sum_quantity'] is not None and total_qty != document['sum_quantity']:
         document['warnings'].append(
             f'Quantity {total_qty} does not match Sum Quantity: {document["sum_quantity"]} Pcs.'
@@ -462,11 +673,8 @@ def _clear_product(thickness, names):
     return ''
 
 
-def _prefer_temper_twin(hits):
-    """When a family has an annealed row and a VT / Q / II EZP twin, use the twin.
-
-    The quote form then defaults that twin to Tempered, because it cannot be annealed.
-    """
+def _choose_family_hit(hits, tempered):
+    """Plain Solarban 60 stays the annealable row. A tempered lite uses the VT twin."""
     from quoting import default_temper, glass_family
     if len(hits) == 1:
         return hits[0]
@@ -477,12 +685,15 @@ def _prefer_temper_twin(hits):
         return ''
     group = next(iter(families.values()))
     twins = [name for name in group if default_temper(name) == 'yes']
-    if len(twins) == 1 and any(name not in twins for name in group):
+    plains = [name for name in group if name not in twins]
+    if tempered and len(twins) == 1:
         return twins[0]
+    if not tempered and len(plains) == 1:
+        return plains[0]
     return ''
 
 
-def _token_product(source, thickness, names):
+def _token_product(source, thickness, names, tempered=False):
     tokens = [
         token for token in _norm(source).split()
         if token not in _SKIP_TOKENS and token not in _MAKERS and not token.isdigit()
@@ -504,7 +715,7 @@ def _token_product(source, thickness, names):
     exact = [name for name in hits if _phrase(name) == wanted]
     if len(exact) == 1:
         return exact[0]
-    return _prefer_temper_twin(hits)
+    return _choose_family_hit(hits, tempered)
 
 
 def glass_alias_key(source):
@@ -528,8 +739,13 @@ def _family_at(product, thickness, names):
     return ''
 
 
-def match_glass(source, thickness, names, aliases):
-    """One ERP glass, or blank when the source is not a confident price-list match."""
+def match_glass(source, thickness, names, aliases, tempered=False):
+    """One ERP glass, or blank when the source is not a confident price-list match.
+
+    A name that already says VT stays on the temper-only row. Plain Solarban 60
+    stays on Solarban60 unless this lite is marked Tempered, in which case the
+    VT twin is the tempered product.
+    """
     saved = (aliases or {}).get(glass_alias_key(source)) or ''
     if saved:
         known = next((name for name in names if name.casefold() == str(saved).casefold()), '')
@@ -543,7 +759,8 @@ def match_glass(source, thickness, names, aliases):
     text = _collapse(' '.join(part for part in text.split() if part not in _MAKERS))
     if text in _CLEAR:
         return _clear_product(thickness, names)
-    return _token_product(source, thickness, names)
+    explicit_vt = bool(re.search(r'\bvt\b', text, re.IGNORECASE))
+    return _token_product(source, thickness, names, tempered=tempered or explicit_vt)
 
 
 def parse_igu_description(text):
@@ -579,12 +796,13 @@ def parse_igu_description(text):
     tempered = False
     for index, (mm, body) in enumerate(parsed):
         if index % 2 == 0:
-            if re.search(r'\btempered\b', body, re.IGNORECASE):
+            marked = bool(re.search(r'\btempered\b', body, re.IGNORECASE))
+            if marked:
                 tempered = True
             source = _lite_source(re.sub(r'\btempered\b', ' ', body, flags=re.IGNORECASE))
             if not source:
                 return None
-            lites.append({'thickness_mm': mm, 'source': source})
+            lites.append({'thickness_mm': mm, 'source': source, 'tempered': marked})
             continue
         if re.search(r'\bargon\b', body, re.IGNORECASE):
             argon = True
@@ -614,12 +832,17 @@ def match_igu_description(text, glass_names, spacer_names, aliases=None):
     spacers = []
     warnings = []
     for lite in parsed['lites']:
-        product = match_glass(lite['source'], lite['thickness_mm'], glass_names, glass_aliases)
+        marked = bool(lite.get('tempered')) or bool(parsed['tempered'] and not any(
+            row.get('tempered') for row in parsed['lites']
+        ))
+        product = match_glass(
+            lite['source'], lite['thickness_mm'], glass_names, glass_aliases, tempered=marked,
+        )
         lites.append({
             'source': lite['source'],
             'thickness_mm': lite['thickness_mm'],
             'product': product,
-            'temper': _lite_temper(product, parsed['tempered']),
+            'temper': _lite_temper(product, marked),
             'matched': bool(product),
         })
         if not product:
@@ -646,10 +869,10 @@ def match_igu_description(text, glass_names, spacer_names, aliases=None):
     }
 
 
-def _lite_temper(product, order_tempered):
-    """PDF text 'Tempered' wins. Otherwise use the quote-form default for that glass."""
+def _lite_temper(product, lite_tempered):
+    """A Tempered lite is tempered. A VT or Q product is temper-only even without that word."""
     from quoting import default_temper
-    if order_tempered:
+    if lite_tempered:
         return 'yes'
     if not product:
         return 'n/a'
@@ -692,12 +915,18 @@ def map_document(document, glass_names, spacer_names, aliases=None):
         item['warnings'] = list(block.get('warnings') or [])
         lites = []
         for lite in block.get('lites') or []:
-            product = match_glass(lite.get('source'), lite.get('thickness_mm'), glass_names, aliases.get('glass'))
+            marked = lite.get('tempered')
+            if marked is None:
+                marked = bool(block.get('tempered'))
+            product = match_glass(
+                lite.get('source'), lite.get('thickness_mm'), glass_names, aliases.get('glass'),
+                tempered=bool(marked),
+            )
             lites.append({
                 'source': lite.get('source') or '',
                 'thickness_mm': lite.get('thickness_mm'),
                 'product': product,
-                'temper': _lite_temper(product, block.get('tempered')),
+                'temper': _lite_temper(product, bool(marked)),
                 'matched': bool(product),
             })
             if not product:
