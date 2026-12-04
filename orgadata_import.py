@@ -292,24 +292,38 @@ def _words_from_chars(chars):
     return groups
 
 
+_HEADER_FIELDS = ('sender', 'reference_date', 'project', 'po', 'contact', 'sum_quantity')
+
+
+def _size_row_count(document):
+    return sum(len(block.get('lines') or []) for block in (document or {}).get('blocks') or [])
+
+
 def parse_pdf(path):
-    """Parse every text read of the PDF and keep the one with the most size rows."""
+    """Use the read with the size rows, and the first non-empty header from every read.
+
+    One extract can keep the table and drop Project name, Job number, and
+    Person in Charge. Another extract keeps those lines and drops the rows.
+    The blocks come from the read with the most size rows. Each header field
+    is the first non-empty value in read order, so a later row-only extract
+    cannot replace a job name that an earlier read already found.
+    """
     texts = read_pdf_texts(path)
-    best = None
-    best_rows = -1
+    parsed = []
     failure = None
     for text in texts:
         try:
-            document = parse_text(text)
+            parsed.append(parse_text(text))
         except OrgadataImportError as exc:
             failure = exc
-            continue
-        rows = sum(len(block.get('lines') or []) for block in document.get('blocks') or [])
-        if rows > best_rows:
-            best = document
-            best_rows = rows
-    if best is None:
+    if not parsed:
         raise failure or OrgadataImportError(SCANNED_MESSAGE)
+    best = max(parsed, key=_size_row_count)
+    for field in _HEADER_FIELDS:
+        for document in parsed:
+            if document.get(field):
+                best[field] = document[field]
+                break
     return best
 
 

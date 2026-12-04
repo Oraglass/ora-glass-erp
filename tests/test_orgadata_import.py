@@ -750,6 +750,52 @@ Sum Quantity: 2 Pcs
     assert 'Sum Quantity: 2 Pcs' in warning
 
 
+def test_header_fields_merge_when_size_rows_come_from_another_read(monkeypatch):
+    """The row read must not wipe Job, PO, or Person in Charge found on another read."""
+    header = """
+Position / Number Quantity Width [mm] Height [mm]
+Date: 2026-12-02
+Glass/Panel Order
+Project name: AF30.0019.STV.0.Derek    Job number: 2025-00156
+Person in Charge: Alaleh Ashrafi
+Glass
+Name: 6Solarban 60-18-4SolarCoat-18- 6Clear
+Configuration: 6+4+6mm
+Thickness: 6/18/4/18/6 = 52 mm
+Sum Quantity: 2 Pcs
+"""
+    rows = """
+Rev.1 / draft
+Date: 2026-12-02
+Glass/Panel Order
+Glass
+Name: 6Solarban 60-18-4SolarCoat-18- 6Clear
+Configuration: 6+4+6mm
+Thickness: 6/18/4/18/6 = 52 mm
+ID
+W01 / 1
+2
+4,000
+2,500
+Sum: 2
+Sum Quantity: 2 Pcs
+"""
+    monkeypatch.setattr('orgadata_import.read_pdf_texts', lambda path: [header, rows])
+    document = parse_pdf('derek.pdf')
+    assert document['sender'] == 'Position'
+    assert document['project'] == 'AF30.0019.STV.0.Derek'
+    assert document['po'] == '2025-00156'
+    assert document['contact'] == 'Alaleh Ashrafi'
+    assert document['reference_date'] == '2026-12-02'
+    assert document['sum_quantity'] == 2
+    row = document['blocks'][0]['lines'][0]
+    assert row['floor'] == 'W01 / 1'
+    assert row['qty'] == 2
+    assert row['width_mm'] == 4000
+    assert row['height_mm'] == 2500
+    assert document['blocks'][0]['lites'][0]['source'] == 'Solarban 60'
+
+
 def test_scanned_and_other_pdfs_are_rejected(client):
     write_user('admin@test.com', 'admin')
     login(client, 'admin@test.com')
