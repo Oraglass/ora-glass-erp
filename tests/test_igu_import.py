@@ -28,8 +28,8 @@ def test_exact_open_windows_string_and_variants_match_the_catalog():
     parsed = parse_igu_description(EXACT)
     assert parsed['argon'] is True
     assert parsed['lites'] == [
-        {'thickness_mm': 4, 'source': 'Solarban60'},
-        {'thickness_mm': 4, 'source': 'SolarCoat'},
+        {'thickness_mm': 4, 'source': 'Solarban60', 'tempered': False},
+        {'thickness_mm': 4, 'source': 'SolarCoat', 'tempered': False},
     ]
     assert parsed['spacers'][0]['source'] == 'SuperSpacer'
     assert parsed['spacers'][0]['gap_mm'] == 20

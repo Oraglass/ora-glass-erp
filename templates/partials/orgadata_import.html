@@ -60,7 +60,7 @@
   }
   function warningList(items) {
     if (!items || !items.length) return '';
-    return '<ul class="import-error">' + items.map(item => '<li>' + esc(item) + '</li>').join('') + '</ul>';
+    return '<ul class="import-error">' + items.map(item => '<li style="white-space:pre-wrap">' + esc(item) + '</li>').join('') + '</ul>';
   }
   function sealantMatch(product) {
     return (DATA.sealantMatches || {})[product] || {selected: '', options: DATA.sealants || [], message: ''};
