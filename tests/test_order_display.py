@@ -389,16 +389,18 @@ def test_orders_list_totals_skip_voids_and_invoice_waits_for_a_packing_list(clie
 
 def test_edit_order_labels_layers_and_keeps_the_product_name_readable():
     orders = open('templates/orders.html', encoding='utf-8').read()
-    assert '<h5>Layer A (Outboard)</h5>' in orders
-    assert '<h5>Spacer</h5>' in orders
-    assert '<h5>Layer B (Middle)</h5>' in orders
-    assert 'aria-label="Layer A glass"' in orders
-    assert 'aria-label="Layer B glass"' in orders
+    assert '<th>Mark</th><th>Qty</th><th>Width</th><th>Height</th><th>Unit</th>' in orders
+    assert '<th>Glass (Layer A)</th><th>Spacer</th><th>Layer B</th>' in orders
+    assert '<th>Irregular</th><th>Remarks</th>' in orders
+    assert 'aria-label="Glass (Layer A)"' in orders
+    assert 'aria-label="Layer B"' in orders
+    assert "'Layer A temper'" in orders
+    assert "'Layer B temper'" in orders
+    assert "temperSelect(index, 'temper2'" in orders
     assert 'class="product-name">Product<textarea' in orders
     assert 'class="chosen-name"' in orders
-    assert 'class="order-line-table"' in orders
-    assert '<th>Floor</th><th>Qty</th><th>Width</th><th>Height</th><th>Unit</th>' in orders
-    assert '.product-name textarea{width:100%' in orders
+    assert 'class="order-head-grid"' in orders
+    assert 'white-space:normal;overflow-wrap:anywhere' in orders
     assert 'aria-label="Glass"' not in orders
 
 
