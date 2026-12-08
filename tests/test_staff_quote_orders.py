@@ -99,7 +99,7 @@ def test_staff_convert_an_existing_customer_at_that_companys_tier(client):
     assert b'id="order-customer"' in orders_page.data
     assert b'id="order-from"' in orders_page.data
     assert b'id="order-sort"' in orders_page.data
-    assert b'<th>Customer</th>' in orders_page.data
+    assert b'>Customer</th>' in orders_page.data
 
 
 def test_staff_can_create_an_order_only_customer_without_an_account(client):
