@@ -963,6 +963,51 @@ def test_munish_keeps_panel_and_door_rows_across_the_page_break():
     assert lines[26]['floor'] == 'Door 22 / 1'
 
 
+def test_remember_matches_stays_off_until_the_box_is_ticked(client):
+    """The company match checkbox starts unchecked and only saves when it is ticked."""
+    from orgadata_import import aliases_for
+    page = Path('templates/partials/orgadata_import.html').read_text()
+    assert 'id="orgadata-remember" checked' not in page
+    assert 'id="orgadata-remember"' in page
+    assert 'const keepRemember' in page
+    assert 'rememberBox.checked = keepRemember' in page
+    write_user('admin@test.com', 'admin')
+    _open_windows()
+    assert login(client, 'admin@test.com').status_code == 302
+    assert b'id="orgadata-remember" checked' not in client.get('/quotes').data
+    uploaded = _upload(client, sample_text(), customer_id='open-windows')
+    assert uploaded.status_code == 200, uploaded.get_json()
+    import_id = uploaded.get_json()['id']
+    blocks = [{
+        'lites': [{'product': COATED, 'temper': 'yes'}, {'product': CLEAR, 'temper': 'yes'}],
+        'spacers': [{'product': SPACER}],
+    }]
+    quiet = client.post(f'/api/orgadata-imports/{import_id}/preview', json={
+        'customer_id': 'open-windows', 'blocks': blocks,
+    })
+    assert quiet.status_code == 200, quiet.get_json()
+    assert aliases_for('open-windows') == {'glass': {}, 'spacer': {}}
+    still = client.post(f'/api/orgadata-imports/{import_id}/preview', json={
+        'customer_id': 'open-windows', 'remember': False, 'blocks': blocks,
+    })
+    assert still.status_code == 200, still.get_json()
+    assert aliases_for('open-windows') == {'glass': {}, 'spacer': {}}
+    created = client.post(f'/api/orgadata-imports/{import_id}/quote', json={
+        'customer_id': 'open-windows', 'blocks': blocks,
+    })
+    assert created.status_code == 200, created.get_json()
+    assert aliases_for('open-windows') == {'glass': {}, 'spacer': {}}
+    again = _upload(client, sample_text(), customer_id='open-windows')
+    assert again.status_code == 200, again.get_json()
+    remembered = client.post(f"/api/orgadata-imports/{again.get_json()['id']}/preview", json={
+        'customer_id': 'open-windows', 'remember': True, 'blocks': blocks,
+    })
+    assert remembered.status_code == 200, remembered.get_json()
+    saved = aliases_for('open-windows')
+    assert COATED in saved['glass'].values()
+    assert SPACER in saved['spacer'].values()
+
+
 def test_scanned_and_other_pdfs_are_rejected(client):
     write_user('admin@test.com', 'admin')
     login(client, 'admin@test.com')

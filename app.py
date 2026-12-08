@@ -6812,7 +6812,7 @@ def quote_from_orgadata(import_id):
         return json_error('Not found', 404)
     data = json_body() or {}
     data = dict(data)
-    data['remember'] = True if data.get('remember', True) else False
+    data['remember'] = bool(data.get('remember'))
     preview = _orgadata_preview(record, user, data)
     if preview.get('error'):
         return json_error(preview['error'], 400)
