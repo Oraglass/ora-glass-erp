@@ -68,14 +68,16 @@ _DIM = (
     r'(?:\s*-\s*\d+\s*/\s*\d+|\s+\d+\s*/\s*\d+)?'
     r'\s*(?:"|″|”)?'
 )
+# A position is any label ending in " / n", including "Door 02 / 1" and "W01 / 1".
+_FLOOR_LABEL = r'[A-Za-z].{0,40}?\s*/\s*\d+'
 _ROW_LOOSE_RE = re.compile(
-    r'^(?:(?P<floor>[A-Za-z][A-Za-z0-9.]{0,16}\s*/\s*\d+)\s+)?'
+    r'^(?:(?P<floor>' + _FLOOR_LABEL + r')\s+)?'
     r'(?P<qty>\d{1,4})\s+'
     r'(?P<width>' + _DIM + r')\s+'
     r'(?P<height>' + _DIM + r')(?:\s|$)',
     re.IGNORECASE,
 )
-_FLOOR_ONLY_RE = re.compile(r'^[A-Za-z][A-Za-z0-9.]{0,16}\s*/\s*\d+\s*$')
+_FLOOR_ONLY_RE = re.compile(r'^' + _FLOOR_LABEL + r'\s*$')
 _LONE_DIM_RE = re.compile(r'^' + _DIM + r'$', re.IGNORECASE)
 
 
@@ -747,15 +749,67 @@ def _family_at(product, thickness, names):
     return ''
 
 
+def _mentions_optisolar(text):
+    folded = _norm(text).replace(' ', '')
+    return 'optisolar' in folded or 'ud80' in folded
+
+
+def _optisolar_product(thickness, names, tempered):
+    """Optisolar UD80 only. Solarban and other coatings are a different glass."""
+    hits = []
+    for name in names:
+        if _thickness_of(name) != thickness:
+            continue
+        if 'jumbo' in name.casefold() or ' large' in name.casefold():
+            continue
+        if _mentions_optisolar(name):
+            hits.append(name)
+    if len(hits) == 1:
+        only = hits[0]
+        if _is_temper_twin(only) and not tempered:
+            return ''
+        return only
+    return _choose_family_hit(hits, tempered)
+
+
+def _missing_glass_warning(source, thickness, marked=False):
+    if _mentions_optisolar(source):
+        mm = thickness if thickness not in (None, '') else ''
+        return (
+            f'Optisolar UD80 {mm}mm is not in the price list; '
+            'add it under Pricing > Add a glass'
+        )
+    if re.search(r'(?i)solarban\s*60', source or '') and not marked:
+        return (
+            f'No regular Solarban60 {thickness}mm product for {source}. '
+            'Solarban60 VT was not used because the PDF does not say VT or Tempered.'
+        )
+    return f'Choose an ERP glass for {source or "this lite"}.'
+
+
 def match_glass(source, thickness, names, aliases, tempered=False):
     """One ERP glass, or blank when the source is not a confident price-list match.
 
     Plain Solarban 60 and Solarban60 stay on Solarban60 and Annealed. Solarban60
     VT is used only when this lite's PDF text itself says VT or Tempered. A
     remembered alias that points at VT is ignored unless the PDF says that.
+    Optisolar UD80 never falls back to Solarban or another coating, even when
+    a saved alias says so. If that product is missing, the lite stays unmatched.
     If the regular product is missing, the lite stays unmatched.
     """
     marked = bool(tempered) or _pdf_lite_marked(source)
+    if _mentions_optisolar(source):
+        saved = (aliases or {}).get(glass_alias_key(source)) or ''
+        if saved and not _mentions_optisolar(saved):
+            saved = ''
+        if saved and _is_temper_twin(saved) and not marked:
+            saved = ''
+        if saved:
+            known = next((name for name in names if name.casefold() == str(saved).casefold()), '')
+            if known and _mentions_optisolar(known) and _thickness_of(known) == thickness:
+                if not (_is_temper_twin(known) and not marked):
+                    return known
+        return _optisolar_product(thickness, names, marked)
     saved = (aliases or {}).get(glass_alias_key(source)) or ''
     if saved and _is_temper_twin(saved) and not marked:
         saved = ''
@@ -945,13 +999,7 @@ def map_document(document, glass_names, spacer_names, aliases=None):
                 'matched': bool(product),
             })
             if not product:
-                if re.search(r'(?i)solarban\s*60', source) and not marked:
-                    item['warnings'].append(
-                        f'No regular Solarban60 {lite.get("thickness_mm")}mm product for {source}. '
-                        'Solarban60 VT was not used because the PDF does not say VT or Tempered.'
-                    )
-                else:
-                    item['warnings'].append(f'Choose an ERP glass for {source or "this lite"}.')
+                item['warnings'].append(_missing_glass_warning(source, lite.get('thickness_mm'), marked))
         spacers = []
         gaps = list(block.get('gaps') or [])
         for index, gap in enumerate(gaps):

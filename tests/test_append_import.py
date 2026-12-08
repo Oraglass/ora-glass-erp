@@ -88,7 +88,16 @@ def test_orgadata_appends_a_second_file_then_blocks_after_invoice(client):
 
     added = _post_file(client, quote['id'], 'second-order.pdf', pdf_bytes(sample_text()))
     assert added.status_code == 200, added.get_json()
-    body = added.get_json()
+    review = added.get_json()
+    assert review.get('needs_review') is True
+    assert review['blocks'][0]['lites'][0]['product'] == ''
+    finished = client.post(f"/api/quotes/{quote['id']}/import-file", json={
+        'import_id': review['import_id'],
+        'blocks': BLOCKS,
+        'remember': False,
+    })
+    assert finished.status_code == 200, finished.get_json()
+    body = finished.get_json()
     assert body['added'] == len(first)
     merged = body['quote']
     lines = glass_lines(merged['items'])
@@ -116,6 +125,14 @@ def test_orgadata_appends_a_second_file_then_blocks_after_invoice(client):
     before_order_total = before['total']
 
     third = _post_file(client, quote['id'], 'third-order.pdf', pdf_bytes(sample_text()))
+    assert third.status_code == 200, third.get_json()
+    third_body = third.get_json()
+    assert third_body.get('needs_review') is True
+    third = client.post(f"/api/quotes/{quote['id']}/import-file", json={
+        'import_id': third_body['import_id'],
+        'blocks': BLOCKS,
+        'remember': False,
+    })
     assert third.status_code == 200, third.get_json()
     order = third.get_json()['order']
     order_lines = glass_lines(order['items'])

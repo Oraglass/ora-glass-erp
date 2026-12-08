@@ -561,11 +561,15 @@ def test_alias_prices_the_build_and_a_missing_production_id_is_not_invented(clie
     assert again.get_json()['blocks'][0]['product_id'] == 'IGU-48'
     assert again.get_json()['lines'][0]['product_id'] == 'IGU-48'
     reused = _upload(client, sample_text(), customer_id='open-windows').get_json()
-    assert reused['blocks'][0]['lites'][0]['product'] == COATED
+    assert reused['blocks'][0]['lites'][0]['product'] == ''
+    assert any(
+        'Optisolar UD80 6mm is not in the price list' in warning
+        for warning in reused['blocks'][0]['warnings']
+    )
     assert reused['blocks'][0]['spacers'][0]['product'] == SPACER
     exported_later = line_export(quote['items'][0], serial=1)
     assert exported_later['Product ID'] == 'IGU-48'
-    assert reused['blocks'][0]['product_id'] == 'IGU-48'
+    assert reused['blocks'][0]['lites'][0]['product'] != 'Solarban60 VT 6mm'
     pdf = client.get(f"/api/quotes/{quote['id']}/source-pdf")
     assert pdf.status_code == 200
     assert pdf.data.startswith(b'%PDF')
@@ -806,6 +810,157 @@ Sum Quantity: 2 Pcs
     assert row['width_mm'] == 4000
     assert row['height_mm'] == 2500
     assert document['blocks'][0]['lites'][0]['source'] == 'Solarban 60'
+
+
+VICTOR_ERIC = """
+Open Windows / Richmond BC
+Date: 2026-11-27
+Glass/Panel Order
+Project name: AF16.0232.ALX.Alex.Victor Eric        Job number:   2026-00382
+Person in Charge: Nicu Florescu
+Glass
+Name:
+        48 6UD80 + 4clear+ 6UD80, 48mm ULTRACLEAR 6mm Optisolar UD80 (2) + 4mm
+        clear + 6mm Optisolar UD80 (5) TEMPERED ARGON
+Configuration:          6+4+6mm
+Thickness:              6/16/4/16/6 = 48 mm           Spacer:         Aluminium/Steel
+Position /              Quantity       Width       Height         Area    Perimeter         Weight
+Number                                 [mm]         [mm]      [m²/Sum]     [m/Sum]        [kg/Sum]
+Door 02 / 1                      1       654        2,149         1.41           5.61         56.2
+Sum:                             1                                1.41           5.61         56.2
+Sum Quantity:        1 Pcs.
+"""
+
+MUNISH_ROWS = [
+    ('W01 / 1', 2, 1776, 2357),
+    ('W02 / 1', 1, 1015, 2230),
+    ('W03 / 1', 1, 2975, 689),
+    ('Panel 04 / 1', 2, 1667, 2543),
+    ('Panel 04 / 3', 1, 687, 2497),
+    ('W05 / 1', 1, 1015, 562),
+    ('W06 / 1', 1, 1142, 2360),
+    ('W07 / 1', 2, 1776, 2365),
+    ('W08 / 1', 1, 1015, 2238),
+    ('W09 / 1', 1, 1765, 1142),
+    ('W09 / 2', 1, 438, 1015),
+    ('W10 / 1', 1, 1765, 1142),
+    ('W10 / 2', 1, 438, 1015),
+    ('W11 / 1', 1, 562, 1015),
+    ('W12 / 1', 1, 1015, 625),
+    ('W13 / 1', 1, 1765, 1142),
+    ('W13 / 2', 1, 438, 1015),
+    ('W14 / 1', 1, 1765, 1142),
+    ('W14 / 2', 1, 438, 1015),
+    ('W15 / 1', 1, 1019, 625),
+    ('W16 / 1', 1, 1142, 2360),
+    ('W17 / 1', 1, 1142, 1142),
+    ('Door 18 / 1', 2, 2150, 1813),
+    ('W19 / 1', 1, 2665, 1142),
+    ('W20 / 1', 1, 2665, 1142),
+    ('W21 / 1', 1, 1146, 1752),
+    ('Door 22 / 1', 2, 2150, 1813),
+]
+
+
+def _mm(value):
+    return f'{value:,}' if value >= 1000 else str(value)
+
+
+def _munish_text():
+    body = []
+    for index, (floor, qty, width, height) in enumerate(MUNISH_ROWS):
+        if index == 19:
+            body.extend([
+                'Page 1',
+                'Page 2',
+                'Interior View',
+                'Position /              Quantity       Width       Height         Area    Perimeter         Weight',
+                'Number                                 [mm]         [mm]      [m²/Sum]     [m/Sum]        [kg/Sum]',
+            ])
+        body.append(f'{floor}                      {qty}       {_mm(width)}        {_mm(height)}         1.00           1.00         10.0')
+    rows = '\n'.join(body)
+    return f"""
+Open Windows / Richmond BC
+Date: 2026-11-27
+Glass/Panel Order
+Project name: AF.11.0125.MRS.marius.MUNISH        Job number:   2026-00372
+Person in Charge: Marius
+Glass
+Name:
+        48 6UD80 + 4clear+ 6UD80, 48mm ULTRACLEAR 6mm Optisolar UD80 (2) + 4mm
+        clear + 6mm Optisolar UD80 (5) TEMPERED ARGON
+Configuration:          6+4+6mm
+Thickness:              6/16/4/16/6 = 48 mm           Spacer:         Aluminium/Steel
+Position /              Quantity       Width       Height         Area    Perimeter         Weight
+Number                                 [mm]         [mm]      [m²/Sum]     [m/Sum]        [kg/Sum]
+{rows}
+Sum:                             32                               32.00          32.00        320.0
+Sum Quantity:        32 Pcs.
+"""
+
+
+def test_door_position_parses_and_optisolar_ud80_is_not_solarban():
+    """Door 02 / 1 is a position. Optisolar UD80 is not Solarban, even via a saved alias."""
+    from orgadata_import import glass_alias_key, map_document, match_glass
+    import pricing_catalog
+    glass = [row['name'] for row in pricing_catalog.material_lists()[0]]
+    spacers = [row['name'] for row in pricing_catalog.material_lists()[1]]
+    assert not any('optisolar' in name.casefold() or 'ud80' in name.casefold() for name in glass)
+    parsed = parse_text(VICTOR_ERIC)
+    assert parsed['project'] == 'AF16.0232.ALX.Alex.Victor Eric'
+    assert parsed['po'] == '2026-00382'
+    assert parsed['sum_quantity'] == 1
+    assert parsed['warnings'] == []
+    block = parsed['blocks'][0]
+    assert block['warnings'] == []
+    row = block['lines'][0]
+    assert row['floor'] == 'Door 02 / 1'
+    assert row['qty'] == 1
+    assert row['width_mm'] == 654
+    assert row['height_mm'] == 2149
+    assert block['tempered'] is True
+    assert [lite['source'] for lite in block['lites']] == [
+        'ULTRACLEAR Optisolar UD80', 'clear', 'Optisolar UD80',
+    ]
+    aliases = {
+        'glass': {
+            glass_alias_key('Optisolar UD80'): 'Solarban60 VT 6mm',
+            glass_alias_key('ULTRACLEAR Optisolar UD80'): 'Solarban60 VT 6mm',
+        },
+        'spacer': {},
+    }
+    mapped = map_document(parsed, glass, spacers, aliases)
+    lites = mapped['blocks'][0]['lites']
+    assert [lite['product'] for lite in lites] == ['', 'Clear Glass 4mm', '']
+    assert [lite['temper'] for lite in lites] == ['yes', 'yes', 'yes']
+    assert all('Solarban' not in (lite['product'] or '') for lite in lites)
+    note = 'Optisolar UD80 6mm is not in the price list; add it under Pricing > Add a glass'
+    assert mapped['blocks'][0]['warnings'].count(note) == 2
+    assert match_glass('Optisolar UD80', 6, glass, aliases['glass'], tempered=True) == ''
+    found = map_document(parsed, glass + ['Optisolar UD80 6mm'], spacers, aliases)
+    assert [lite['product'] for lite in found['blocks'][0]['lites']] == [
+        'Optisolar UD80 6mm', 'Clear Glass 4mm', 'Optisolar UD80 6mm',
+    ]
+
+
+def test_munish_keeps_panel_and_door_rows_across_the_page_break():
+    """Word-prefixed positions on both pages are size rows. 27 lines, 32 pieces."""
+    parsed = parse_text(_munish_text())
+    assert parsed['project'] == 'AF.11.0125.MRS.marius.MUNISH'
+    assert parsed['po'] == '2026-00372'
+    assert parsed['sum_quantity'] == 32
+    assert parsed['warnings'] == []
+    block = parsed['blocks'][0]
+    assert not any('Quantity' in warning or 'no size rows' in warning for warning in block['warnings'])
+    lines = block['lines']
+    assert len(lines) == 27
+    assert sum(line['qty'] for line in lines) == 32
+    assert [(line['floor'], line['qty'], line['width_mm'], line['height_mm']) for line in lines] == [
+        (floor, qty, width, height) for floor, qty, width, height in MUNISH_ROWS
+    ]
+    assert lines[3]['floor'] == 'Panel 04 / 1'
+    assert lines[22]['floor'] == 'Door 18 / 1'
+    assert lines[26]['floor'] == 'Door 22 / 1'
 
 
 def test_scanned_and_other_pdfs_are_rejected(client):
