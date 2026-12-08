@@ -38,7 +38,7 @@ def test_discount_is_stored_on_the_quote_and_survives_a_later_company_edit(clien
     again = next(row for row in load_quotes() if row['id'] == quote['id'])
     assert again['additional_discount_percent'] == 5
     assert again['additional_discount_amount'] == 5
-    history = client.get('/quote-history')
+    history = client.get(f"/quote-history/{quote['id']}")
     assert b'Additional discount' in history.data
     assert b'Add-on' not in history.data
     listed = client.get('/api/quotes').get_json()
@@ -104,7 +104,7 @@ def test_order_reprice_uses_the_current_addon_and_the_quotes_discount(client):
     assert order['total'] == round(order['igu_subtotal'] - order['additional_discount_amount'], 2)
     client.post('/logout')
     assert login(client, 'admin@oraglass.us').status_code == 302
-    staff_quote = client.get('/quote-history').data
+    staff_quote = client.get(f'/quote-history/{quote_id}').data
     assert b'Add-on % used on this quote' in staff_quote
     view = client.get(f'/orders/{order["id"]}').data
     assert b'Add-on % used on this order' in view

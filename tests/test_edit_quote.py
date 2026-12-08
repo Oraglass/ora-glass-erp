@@ -477,7 +477,8 @@ def test_line_numbers_follow_position_after_duplicate_remove_and_add(client):
     assert 'renumberLines(sizeQuoteItems)' in page
     assert 'renumberLines(quoteItems)' in page
     assert 'nextLineNumber' not in page
-    assert 'const number = charge ? \'\' : ++glassNumber' in history
+    assert 'target="_blank"' in history
+    assert 'rel="noopener"' in history
 
 
 def test_a_thicker_exterior_lite_rebuilds_the_overall_thickness(client):

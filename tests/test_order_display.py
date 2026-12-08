@@ -254,7 +254,7 @@ def test_on_screen_sizes_stack_inches_over_millimetres():
     assert documents.piece_size_text(1058, 2830, 'mm') == '41 21/32 x 111 13/32 in (1058 x 2830 mm)'
     orders = open('templates/orders.html', encoding='utf-8').read()
     quotes = open('templates/quotes.html', encoding='utf-8').read()
-    history = open('templates/quote_history.html', encoding='utf-8').read()
+    history = open('templates/quote_detail.html', encoding='utf-8').read()
     shipments_page = open('templates/shipments.html', encoding='utf-8').read()
     assert "in / " not in orders
     assert 'class="size-metric"' in orders
@@ -302,19 +302,27 @@ def test_piece_totals_count_quantities_and_skip_surcharge_rows(client):
     assert any(item.get('kind') == 'irregular_surcharge' for item in body['items'])
     orders = open('templates/orders.html', encoding='utf-8').read()
     history = open('templates/quote_history.html', encoding='utf-8').read()
+    detail = open('templates/quote_detail.html', encoding='utf-8').read()
     assert 'piece line' not in orders
     assert "pieceSummary(order.items) + (PRICES ? ' · Grand total '" in orders
     assert 'id="order-pcs-' in orders
     assert '<th class="num">Pcs</th>' in orders
     assert '<th class="num">Pcs</th>' in history
     assert 'id="quote-pcs-' in history
-    assert 'id="quote-piece-summary"' in history
+    assert 'id="quote-piece-summary"' in detail
     page = client.get('/orders')
     assert b'piece line' not in page.data
     assert b'id="order-pcs-' in page.data
     history_page = client.get('/quote-history')
     assert b'id="quote-pcs-' in history_page.data
-    assert b'id="quote-piece-summary"' in history_page.data
+    saved = client.post('/api/quotes', json={
+        'items': [{'name': 'Lite', 'total': 10, 'pcs': 2}],
+        'currency': 'usd', 'project': 'Pcs', 'type': 'size', 'tier': 'T2',
+    })
+    assert saved.status_code == 200, saved.get_json()
+    detail_page = client.get(f"/quote-history/{saved.get_json()['id']}")
+    assert detail_page.status_code == 200
+    assert b'id="quote-piece-summary"' in detail_page.data
 
 
 def test_orders_list_totals_skip_voids_and_invoice_waits_for_a_packing_list(client):

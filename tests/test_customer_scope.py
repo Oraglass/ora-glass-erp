@@ -79,6 +79,12 @@ def test_customer_cannot_open_another_companys_records(client):
     assert client.get('/api/quotes/11').status_code == 200
     assert client.get('/api/quotes/40').status_code == 404
     assert b'Summit tower' not in client.get('/quote-history').data
+    own_page = client.get('/quote-history/11')
+    assert own_page.status_code == 200
+    assert b'Harbor lobby' in own_page.data
+    other_page = client.get('/quote-history/40')
+    assert other_page.status_code == 404
+    assert b'Summit tower' not in other_page.data
 
     orders = client.get('/api/orders').get_json()
     assert [row['id'] for row in orders] == [3]
