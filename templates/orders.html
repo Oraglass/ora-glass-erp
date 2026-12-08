@@ -80,10 +80,12 @@ table.orders .approved-when{color:#888;font-size:11px;flex:none}
 table.orders .tier{font-size:12px;font-weight:650}
 table.orders .row-actions{flex-wrap:nowrap;margin:0}
 table.orders .row-more{position:relative}
-table.orders .row-more>summary{list-style:none;cursor:pointer;border:1px solid #ddd;background:#fff;color:#333;border-radius:4px;padding:2px 7px;font-size:12px;line-height:1.4}
-table.orders .row-more>summary::-webkit-details-marker{display:none}
+table.orders .row-more-btn{list-style:none;cursor:pointer;border:1px solid #ddd;background:#fff;color:#333;border-radius:4px;padding:2px 7px;font-size:12px;line-height:1.4}
 table.orders .row-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:30;background:#fff;border:1px solid #e5e5e5;border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.12);padding:4px;min-width:190px;display:flex;flex-direction:column;gap:2px}
+table.orders .row-menu[hidden]{display:none}
 table.orders .row-menu .btn{text-align:left;width:100%}
+table.orders tr.list-confirm-row td{height:auto;white-space:normal;overflow:visible;background:#fff7f8}
+#list-void-panel{margin:0}
 .btn{background:#C41E3A;color:white;border:none;padding:8px 16px;border-radius:4px;cursor:pointer;text-decoration:none;display:inline-block}
 .btn:disabled{background:#e5e7eb;color:#6b7280;cursor:not-allowed}
 #list-invoice-panel{border:1px solid #fecdd3;border-radius:8px;padding:12px 14px;background:#fff}
@@ -242,10 +244,11 @@ details.section > summary h3{display:inline}
 <textarea id="list-behalf-reason" rows="2" placeholder="Approved by phone with Alex" aria-label="Note for approving on behalf of the customer"></textarea>
 <div class="actions"><button type="button" class="btn" id="list-behalf-confirm">Approve for customer</button><button type="button" class="btn secondary" id="list-behalf-cancel">Cancel</button></div>
 </div>
+<div id="list-void-anchor"></div>
 <div id="list-void-panel" hidden style="margin:12px 0">
 <p class="note" id="list-void-note">Void this order? It leaves the open order list. A reason is optional.</p>
 <textarea id="list-void-reason" rows="2" placeholder="Optional reason" aria-label="Void reason"></textarea>
-<div class="actions"><button type="button" class="btn" id="list-void-confirm">Void order</button><button type="button" class="btn secondary" id="list-void-cancel">Cancel</button></div>
+<div class="actions"><button type="button" class="btn" id="list-void-confirm" data-order-id="">Void order</button><button type="button" class="btn secondary" id="list-void-cancel">Cancel</button></div>
 </div>
 <p class="note" id="order-workload"></p>
 <table class="orders">
@@ -422,7 +425,7 @@ function orderInvoiceLink(order) {
 function orderMenu(order) {
   const items = [orderInvoiceLink(order), orderBehalfLink(order), orderVoidLink(order), orderPdfLink(order), orderExcelLink(order)].filter(Boolean);
   if (!items.length) return '';
-  return '<details class="row-more"><summary aria-label="More actions" title="Invoice, void, PDF, and Excel">⋯</summary><div class="row-menu">' + items.join('') + '</div></details>';
+  return '<div class="row-more"><button type="button" class="row-more-btn" aria-label="More actions" aria-expanded="false" title="Invoice, void, PDF, and Excel">⋯</button><div class="row-menu" hidden>' + items.join('') + '</div></div>';
 }
 function shortOrderStatus(order) {
   const status = order.status || 'approved';
@@ -520,7 +523,40 @@ function pieceSummary(items) {
   return count.lines + ' line' + (count.lines === 1 ? '' : 's')
     + ' · ' + count.pieces + ' piece' + (count.pieces === 1 ? '' : 's');
 }
+function parkListVoidPanel() {
+  const panel = document.getElementById('list-void-panel');
+  const anchor = document.getElementById('list-void-anchor');
+  if (panel && anchor && panel.parentElement !== anchor) anchor.appendChild(panel);
+  const slot = document.getElementById('list-void-row');
+  if (slot) slot.remove();
+}
+function placeListVoidPanel(button, orderId) {
+  const panel = document.getElementById('list-void-panel');
+  const row = button.closest('tr');
+  if (!panel || !row) return;
+  parkListVoidPanel();
+  const slot = document.createElement('tr');
+  slot.id = 'list-void-row';
+  slot.className = 'list-confirm-row';
+  const cell = document.createElement('td');
+  cell.colSpan = row.cells.length;
+  slot.appendChild(cell);
+  cell.appendChild(panel);
+  row.after(slot);
+  panel.hidden = false;
+  panel.dataset.orderId = orderId;
+  const confirm = document.getElementById('list-void-confirm');
+  if (confirm) confirm.dataset.orderId = orderId;
+}
+function closeRowMenus() {
+  document.querySelectorAll('.row-menu').forEach(menu => {
+    menu.hidden = true;
+    const toggle = menu.parentElement && menu.parentElement.querySelector('.row-more-btn');
+    if (toggle) toggle.setAttribute('aria-expanded', 'false');
+  });
+}
 function render(orders) {
+  parkListVoidPanel();
   const head = document.getElementById('order-head');
   const columns = (STAFF ? 1 : 0) + 10 + (PRICES ? 2 : 0);
   const workload = document.getElementById('order-workload');
@@ -1675,14 +1711,26 @@ if (combinedIntercompany) combinedIntercompany.addEventListener('click', async (
   if (body.pdf_url) window.location = body.pdf_url;
 });
 document.addEventListener('click', event => {
-  document.querySelectorAll('table.orders .row-more[open]').forEach(menu => {
-    if (!menu.contains(event.target)) menu.removeAttribute('open');
-  });
+  if (event.target.closest('.row-more') || event.target.closest('#list-void-panel')) return;
+  closeRowMenus();
 });
 const orderList = document.getElementById('order-list');
 if (orderList) orderList.addEventListener('click', async event => {
+  const moreButton = event.target.closest('.row-more-btn');
+  if (moreButton) {
+    event.preventDefault();
+    event.stopPropagation();
+    const menu = moreButton.parentElement.querySelector('.row-menu');
+    const willOpen = menu.hidden;
+    closeRowMenus();
+    menu.hidden = !willOpen;
+    moreButton.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    return;
+  }
   const invoice = event.target.closest('[data-list-invoice]');
   if (invoice) {
+    event.stopPropagation();
+    closeRowMenus();
     const orderId = invoice.getAttribute('data-list-invoice');
     const needsIntercompany = invoice.getAttribute('data-needs-intercompany') === '1';
     const fullyPacked = invoice.getAttribute('data-fully-packed') === '1';
@@ -1719,6 +1767,8 @@ if (orderList) orderList.addEventListener('click', async event => {
   }
   const behalfButton = event.target.closest('[data-list-behalf]');
   if (behalfButton) {
+    event.stopPropagation();
+    closeRowMenus();
     const panel = document.getElementById('list-behalf-panel');
     if (!panel) return;
     panel.hidden = false;
@@ -1732,14 +1782,17 @@ if (orderList) orderList.addEventListener('click', async event => {
   }
   const button = event.target.closest('[data-list-void]');
   if (!button) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeRowMenus();
+  const orderId = button.getAttribute('data-list-void');
   const panel = document.getElementById('list-void-panel');
-  if (!panel) return;
-  panel.hidden = false;
-  panel.dataset.orderId = button.getAttribute('data-list-void');
+  if (!panel || !orderId) return;
+  placeListVoidPanel(button, orderId);
   const note = document.getElementById('list-void-note');
-  if (note) note.textContent = 'Void order ' + button.getAttribute('data-list-void') + '? It leaves the open order list. A reason is optional.';
+  if (note) note.textContent = 'Void order ' + orderId + '? It leaves the open order list. A reason is optional.';
   const reason = document.getElementById('list-void-reason');
-  if (reason) reason.value = '';
+  if (reason) { reason.value = ''; reason.focus(); }
   panel.scrollIntoView({block: 'nearest'});
 });
 async function finishListInvoice(invoiceCustomerNow) {
@@ -1781,15 +1834,20 @@ if (listBehalfConfirm) listBehalfConfirm.addEventListener('click', async () => {
   load();
 });
 const listVoidCancel = document.getElementById('list-void-cancel');
-if (listVoidCancel) listVoidCancel.addEventListener('click', () => {
+if (listVoidCancel) listVoidCancel.addEventListener('click', (event) => {
+  event.preventDefault();
+  event.stopPropagation();
   const panel = document.getElementById('list-void-panel');
   if (panel) panel.hidden = true;
+  parkListVoidPanel();
 });
 const listVoidConfirm = document.getElementById('list-void-confirm');
-if (listVoidConfirm) listVoidConfirm.addEventListener('click', async () => {
+if (listVoidConfirm) listVoidConfirm.addEventListener('click', async (event) => {
+  event.preventDefault();
+  event.stopPropagation();
   const panel = document.getElementById('list-void-panel');
-  const orderId = panel && panel.dataset.orderId;
-  if (!orderId) return;
+  const orderId = event.currentTarget.dataset.orderId || (panel && panel.dataset.orderId) || '';
+  if (!orderId) { alert('Choose the order to void again.'); return; }
   const reason = (document.getElementById('list-void-reason') || {}).value || '';
   const res = await fetch('/api/orders/' + encodeURIComponent(orderId) + '/void', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
@@ -1797,7 +1855,8 @@ if (listVoidConfirm) listVoidConfirm.addEventListener('click', async () => {
   });
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) { alert(payload.error || 'Could not void the order'); return; }
-  panel.hidden = true;
+  if (panel) panel.hidden = true;
+  parkListVoidPanel();
   load();
 });
 const packingForm = document.getElementById('packing-upload');

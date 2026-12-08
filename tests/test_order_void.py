@@ -21,6 +21,34 @@ def _open_order(client):
     return created.get_json()['order_id']
 
 
+def test_orders_list_void_confirm_posts_and_drops_the_open_order(client):
+    """Void from the orders list uses the order id on the confirm button."""
+    from pathlib import Path
+    order_id = _open_order(client)
+    client.post('/logout')
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    assert client.post(f'/api/orders/{order_id}/approve-production', json={}).status_code == 200
+    shown = client.get(f'/api/orders/{order_id}').get_json()
+    assert shown['status'] == 'approved'
+    assert shown['can_void'] is True
+    assert shown['invoice_state'] != 'invoiced'
+    page = Path('templates/orders.html').read_text()
+    assert 'class="row-more-btn"' in page
+    assert 'data-list-void' in page
+    assert 'id="list-void-confirm"' in page
+    assert 'currentTarget.dataset.orderId' in page
+    assert "encodeURIComponent(orderId) + '/void'" in page
+    assert '<details class="row-more">' not in page
+    assert 'id="list-pdf-' in page
+    assert 'id="list-excel-' in page
+    assert 'data-list-invoice' in page
+    voided = client.post(f'/api/orders/{order_id}/void', json={'reason': 'No longer needed'})
+    assert voided.status_code == 200, voided.get_json()
+    assert voided.get_json()['status'] == 'voided'
+    assert voided.get_json()['void_reason'] == 'No longer needed'
+    assert all(row['id'] != order_id for row in client.get('/api/orders').get_json())
+
+
 def test_customer_and_sales_can_void_before_production(client):
     order_id = _open_order(client)
     fresh = client.get(f'/api/orders/{order_id}').get_json()
