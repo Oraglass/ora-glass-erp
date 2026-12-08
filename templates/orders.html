@@ -129,6 +129,32 @@ details.section > summary h3{display:inline}
 #ship-lines input{width:5rem}
 .editor{border:1px solid #eee;border-radius:8px;padding:16px;margin-top:12px;background:#fafafa}
 .edit-grid{display:grid;grid-template-columns:1.4fr repeat(4, .7fr) auto;gap:8px;align-items:end;margin-bottom:8px}
+#order-editor .order-line{border:1px solid #e6e6e6;border-radius:8px;padding:10px 12px;margin:0 0 12px;background:#fff}
+#order-editor .order-line-table{width:100%;border-collapse:collapse;margin:0;font-size:13px}
+#order-editor .order-line-table th{background:#f5f5f5;text-align:left;font-size:11px;font-weight:650;color:#555;padding:6px 8px;border-bottom:1px solid #eee}
+#order-editor .order-line-table td{padding:6px 8px;border:0;vertical-align:middle}
+#order-editor .order-line-table input,#order-editor .order-line-table select{width:100%;min-width:0}
+#order-editor .product-name{display:block;margin:8px 0 4px;font-size:12px;font-weight:650;color:#555}
+#order-editor .product-name textarea{width:100%;min-height:3.2em;margin-top:4px;font-size:14px;line-height:1.4;resize:vertical}
+#order-editor .layers{display:grid;grid-template-columns:1.2fr .9fr 1.2fr;gap:10px;margin-top:8px}
+#order-editor .layer-card{border:1px solid #eee;border-radius:6px;padding:8px 10px;background:#fafafa}
+#order-editor .layer-card h5{margin:0 0 6px;font-size:13px;color:#222}
+#order-editor .layer-field{display:block;font-size:12px;color:#555;margin-top:6px}
+#order-editor .layer-field select{display:block;width:100%;margin-top:3px;font-size:13px}
+#order-editor .chosen-name{display:block;margin-top:4px;font-size:13px;line-height:1.35;color:#222;white-space:normal}
+#order-editor .line-extra{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:8px}
+#order-editor .line-extra input[type="text"]{flex:1 1 16rem}
+@media (max-width:800px){
+  #order-editor .layers{grid-template-columns:1fr}
+  #order-editor .order-line-table thead{display:none}
+  #order-editor .order-line-table,
+  #order-editor .order-line-table tbody,
+  #order-editor .order-line-table tr{display:block;width:100%}
+  #order-editor .order-line-table td{display:flex;align-items:center;gap:8px;width:auto;padding:4px 0}
+  #order-editor .order-line-table td::before{content:attr(data-label);flex:0 0 4.2rem;font-size:11px;font-weight:650;color:#555}
+  #order-editor .order-line-table td:last-child{justify-content:flex-end}
+  #order-editor .order-line-table td:last-child::before{content:none}
+}
 .totals{max-width:420px;margin-left:auto}
 .totals td{border:0;padding:4px 0}
 .coverage{background:#f7f7f8;border-radius:8px;padding:12px 14px;margin-top:12px}
@@ -238,11 +264,11 @@ details.section > summary h3{display:inline}
 </div>
 <div id="order-lines"></div>
 <div class="edit-grid">
-<select id="add-glass"></select>
-<input id="add-width" type="number" min="0" step="0.01" placeholder="Width" aria-label="Width">
-<input id="add-height" type="number" min="0" step="0.01" placeholder="Height" aria-label="Height">
-<select id="add-unit" aria-label="Unit"><option value="in">in</option><option value="mm">mm</option></select>
-<input id="add-qty" type="number" min="1" step="1" value="1" aria-label="Quantity">
+<label>Layer A glass<select id="add-glass"></select></label>
+<label>Width<input id="add-width" type="number" min="0" step="0.01" placeholder="Width" aria-label="Width"></label>
+<label>Height<input id="add-height" type="number" min="0" step="0.01" placeholder="Height" aria-label="Height"></label>
+<label>Unit<select id="add-unit" aria-label="Unit"><option value="in">in</option><option value="mm">mm</option></select></label>
+<label>Qty<input id="add-qty" type="number" min="1" step="1" value="1" aria-label="Quantity"></label>
 <button type="button" class="btn small" id="add-line">Add line</button>
 </div>
 <div class="edit-grid" style="grid-template-columns:160px 140px 1fr">
@@ -1258,6 +1284,7 @@ function changeSummary(order) {
 }
 function optionList(names, current) {
   const values = [''].concat(names || []);
+  if (current && values.indexOf(current) < 0) values.push(current);
   return values.map(name => {
     const label = name || 'n/a';
     const selected = (current || '') === name || (!current && !name) ? ' selected' : '';
@@ -1417,25 +1444,49 @@ function openEditor(order) {
   editor.hidden = false;
   editor.scrollIntoView({block: 'start'});
 }
+function fitProduct(node) {
+  if (!node) return;
+  node.style.height = 'auto';
+  node.style.height = node.scrollHeight + 'px';
+}
+function chosenName(value) {
+  const text = value && value !== 'n/a' ? value : '';
+  return '<span class="chosen-name">' + esc(text) + '</span>';
+}
 function renderLines() {
   const box = document.getElementById('order-lines');
   box.innerHTML = (draft.items || []).filter(item => item.kind !== 'irregular_surcharge').map((item, index) => {
     const spec = item.spec || {};
     const checked = item.irregular_shape ? ' checked' : '';
-    const glass = '<div class="edit-grid"><label>Glass<select data-line="' + index + '" data-field="glass1" aria-label="Glass">' + optionList(GLASS, spec.glass1) + '</select></label>'
-      + '<label>Temper<select data-line="' + index + '" data-field="temper1" aria-label="Temper"><option value="n/a"' + (spec.temper1 === 'yes' ? '' : ' selected') + '>Annealed</option><option value="yes"' + (spec.temper1 === 'yes' ? ' selected' : '') + '>Tempered</option></select></label>'
-      + '<label>Spacer<select data-line="' + index + '" data-field="spacer1" aria-label="Spacer">' + optionList(SPACERS, spec.spacer1 && spec.spacer1 !== 'n/a' ? spec.spacer1 : '') + '</select></label>'
-      + '<label>Layer B<select data-line="' + index + '" data-field="glass2" aria-label="Layer B">' + optionList(GLASS, spec.glass2 && spec.glass2 !== 'n/a' ? spec.glass2 : '') + '</select></label></div>';
-    return glass + '<div class="edit-grid"><input data-line="' + index + '" data-field="name" value="' + esc(item.name || '') + '" aria-label="Line name">'
-      + '<input data-line="' + index + '" data-field="width" type="number" step="0.01" value="' + esc(spec.width || '') + '" aria-label="Width">'
-      + '<input data-line="' + index + '" data-field="height" type="number" step="0.01" value="' + esc(spec.height || '') + '" aria-label="Height">'
-      + '<select data-line="' + index + '" data-field="unit" aria-label="Unit"><option value="in"' + (spec.unit === 'mm' ? '' : ' selected') + '>in</option><option value="mm"' + (spec.unit === 'mm' ? ' selected' : '') + '>mm</option></select>'
-      + '<input data-line="' + index + '" data-field="pcs" type="number" min="1" step="1" value="' + esc(item.pcs || 1) + '" aria-label="Quantity">'
-      + '<input data-line="' + index + '" data-field="floor" value="' + esc(item.floor || item.mark || item.location || '') + '" aria-label="Floor" placeholder="Floor" style="width:6rem">'
-      + '<label style="font-size:12px"><input data-line="' + index + '" data-field="irregular" type="checkbox"' + checked + '> Irregular shape</label>'
-      + '<input data-line="' + index + '" data-field="remarks" value="' + esc(item.remarks || '') + '" aria-label="Remarks" placeholder="Remarks">'
-      + '<button type="button" class="btn small secondary" data-remove="' + index + '">Remove</button></div>';
+    const glass1 = spec.glass1 && spec.glass1 !== 'n/a' ? spec.glass1 : '';
+    const glass2 = spec.glass2 && spec.glass2 !== 'n/a' ? spec.glass2 : '';
+    const spacer = spec.spacer1 && spec.spacer1 !== 'n/a' ? spec.spacer1 : '';
+    return '<article class="order-line">'
+      + '<table class="order-line-table"><thead><tr><th>Floor</th><th>Qty</th><th>Width</th><th>Height</th><th>Unit</th><th></th></tr></thead><tbody><tr>'
+      + '<td data-label="Floor"><input data-line="' + index + '" data-field="floor" value="' + esc(item.floor || item.mark || item.location || '') + '" aria-label="Floor"></td>'
+      + '<td data-label="Qty"><input data-line="' + index + '" data-field="pcs" type="number" min="1" step="1" value="' + esc(item.pcs || 1) + '" aria-label="Quantity"></td>'
+      + '<td data-label="Width"><input data-line="' + index + '" data-field="width" type="number" step="0.01" value="' + esc(spec.width || '') + '" aria-label="Width"></td>'
+      + '<td data-label="Height"><input data-line="' + index + '" data-field="height" type="number" step="0.01" value="' + esc(spec.height || '') + '" aria-label="Height"></td>'
+      + '<td data-label="Unit"><select data-line="' + index + '" data-field="unit" aria-label="Unit"><option value="in"' + (spec.unit === 'mm' ? '' : ' selected') + '>in</option><option value="mm"' + (spec.unit === 'mm' ? ' selected' : '') + '>mm</option></select></td>'
+      + '<td><button type="button" class="btn small secondary" data-remove="' + index + '">Remove</button></td>'
+      + '</tr></tbody></table>'
+      + '<label class="product-name">Product<textarea data-line="' + index + '" data-field="name" rows="2" aria-label="Product">' + esc(item.name || '') + '</textarea></label>'
+      + '<div class="layers">'
+      + '<div class="layer-card"><h5>Layer A (Outboard)</h5>'
+      + '<label class="layer-field">Glass<select data-line="' + index + '" data-field="glass1" aria-label="Layer A glass" title="' + esc(glass1) + '">' + optionList(GLASS, glass1) + '</select>' + chosenName(glass1) + '</label>'
+      + '<label class="layer-field">Temper<select data-line="' + index + '" data-field="temper1" aria-label="Layer A temper"><option value="n/a"' + (spec.temper1 === 'yes' ? '' : ' selected') + '>Annealed</option><option value="yes"' + (spec.temper1 === 'yes' ? ' selected' : '') + '>Tempered</option></select></label>'
+      + '</div>'
+      + '<div class="layer-card"><h5>Spacer</h5>'
+      + '<label class="layer-field">Gap<select data-line="' + index + '" data-field="spacer1" aria-label="Spacer" title="' + esc(spacer) + '">' + optionList(SPACERS, spacer) + '</select>' + chosenName(spacer) + '</label>'
+      + '</div>'
+      + '<div class="layer-card"><h5>Layer B (Middle)</h5>'
+      + '<label class="layer-field">Glass<select data-line="' + index + '" data-field="glass2" aria-label="Layer B glass" title="' + esc(glass2) + '">' + optionList(GLASS, glass2) + '</select>' + chosenName(glass2) + '</label>'
+      + '</div></div>'
+      + '<div class="line-extra"><label style="font-size:12px"><input data-line="' + index + '" data-field="irregular" type="checkbox"' + checked + '> Irregular shape</label>'
+      + '<input data-line="' + index + '" data-field="remarks" value="' + esc(item.remarks || '') + '" aria-label="Remarks" placeholder="Remarks"></div>'
+      + '</article>';
   }).join('');
+  box.querySelectorAll('[data-field="name"]').forEach(fitProduct);
 }
 function renderCharges() {
   const box = document.getElementById('extra-charges');
@@ -1792,9 +1843,18 @@ const orderInvoice = document.getElementById('order-invoice');
 if (orderInvoice) orderInvoice.addEventListener('change', load);
 const editor = document.getElementById('order-editor');
 if (editor) {
+  window.addEventListener('resize', () => {
+    document.querySelectorAll('#order-lines [data-field="name"]').forEach(fitProduct);
+  });
   document.getElementById('order-lines').addEventListener('change', async (event) => {
     const input = event.target.closest('[data-line]');
     if (!input) return;
+    if (input.tagName === 'SELECT') {
+      const chosen = input.parentElement && input.parentElement.querySelector('.chosen-name');
+      const label = input.value && input.value !== 'n/a' ? ((input.options[input.selectedIndex] || {}).textContent || input.value) : '';
+      if (chosen) chosen.textContent = label;
+      input.title = label;
+    }
     const field = input.getAttribute('data-field');
     if (['glass1', 'glass2', 'spacer1', 'temper1'].indexOf(field) < 0) return;
     const index = Number(input.getAttribute('data-line'));
@@ -1810,10 +1870,18 @@ if (editor) {
     if (rebuilt) {
       item.name = rebuilt;
       const nameInput = document.querySelector('[data-line="' + index + '"][data-field="name"]');
-      if (nameInput) nameInput.value = rebuilt;
+      if (nameInput) {
+        nameInput.value = rebuilt;
+        fitProduct(nameInput);
+      }
     }
     const spacerInput = document.querySelector('[data-line="' + index + '"][data-field="spacer1"]');
-    if (spacerInput && !item.spec.spacer1) spacerInput.value = '';
+    if (spacerInput && !item.spec.spacer1) {
+      spacerInput.value = '';
+      spacerInput.title = '';
+      const spacerName = spacerInput.parentElement && spacerInput.parentElement.querySelector('.chosen-name');
+      if (spacerName) spacerName.textContent = '';
+    }
     const res = await fetch('/api/calculate', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
       glass1: item.spec.glass1 || '', glass2: item.spec.glass2 || '', glass3: item.spec.glass3 || '',
       temper1: item.spec.temper1 || 'n/a', temper2: item.spec.temper2 || 'n/a', temper3: item.spec.temper3 || 'n/a',
