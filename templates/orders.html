@@ -6,7 +6,7 @@
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:'Segoe UI',Arial,sans-serif;background:#f5f5f5}
-.container{max-width:1100px;margin:20px auto;padding:0 20px}
+.container{max-width:1480px;margin:20px auto;padding:0 20px}
 .detail-page{max-width:1280px}
 .detail-page,.detail-page .note,.detail-page table,.detail-page .section{font-size:14px}
 .detail-page .section{margin-top:28px}
@@ -36,8 +36,54 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#f5f5f5}
 .more>summary::-webkit-details-marker{display:none}
 .more-menu{position:absolute;z-index:4;left:0;top:calc(100% + 4px);background:#fff;border:1px solid #ddd;border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;min-width:220px}
 .card{background:white;border-radius:8px;padding:20px}
-.filters{display:flex;gap:12px;margin:16px 0;flex-wrap:wrap;align-items:center}
-.filters select,.filters input,.edit-grid input,.edit-grid select,textarea{padding:8px;border:1px solid #ddd;border-radius:4px;font-size:13px}
+.filters{display:flex;gap:8px;margin:8px 0 10px;flex-wrap:wrap;align-items:center}
+.filters select,.filters input{padding:6px 8px;border:1px solid #ddd;border-radius:4px;font-size:12px;max-width:16rem}
+.filters .btn{padding:6px 12px;font-size:12px}
+.edit-grid input,.edit-grid select,textarea{padding:8px;border:1px solid #ddd;border-radius:4px;font-size:13px}
+.combine-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px}
+.combine-bar .note{margin:0;font-size:12px;line-height:1.35}
+.combine-bar .btn{padding:6px 10px;font-size:12px;white-space:nowrap}
+.pack-card{border:1px solid #eee;border-radius:8px;background:#fafafa;padding:8px 12px;margin:0 0 12px}
+.pack-card>summary{cursor:pointer;font-weight:650;color:#333;font-size:14px;list-style:none}
+.pack-card>summary::-webkit-details-marker{display:none}
+.pack-upload-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.pack-list{list-style:none;margin:8px 0 0;padding:0}
+.pack-list li{font-size:12px;color:#555;padding:4px 0;border-bottom:1px solid #eee}
+.pack-match{border:1px solid #eee;border-radius:6px;padding:8px 10px;margin-top:8px;background:#fff}
+.pack-match .warn{color:#9f1239;margin-top:4px}
+.pack-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px}
+.pack-controls select{padding:6px 8px;border:1px solid #ddd;border-radius:4px;font-size:12px;max-width:18rem}
+table.orders{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:8px;table-layout:fixed}
+table.orders th,table.orders td{padding:6px 8px;height:36px;line-height:18px;border-bottom:1px solid #eee;vertical-align:middle;white-space:nowrap}
+table.orders tbody td:not(.col-actions){overflow:hidden}
+table.orders .badge{display:inline-block;height:18px;padding:0 6px;line-height:18px;overflow:hidden}
+table.orders th{background:#f5f5f5;text-align:left;border-bottom:2px solid #ddd;font-weight:600}
+table.orders td.num,table.orders th.num{text-align:right}
+table.orders .col-pick{width:2rem}
+table.orders .col-order{width:3.6rem}
+table.orders .col-quote{width:3.4rem}
+table.orders .col-customer{width:8.2rem}
+table.orders .col-status{width:10.5rem}
+table.orders .col-pcs{width:3.2rem}
+table.orders .col-sqf{width:3.6rem}
+table.orders .col-invoice{width:5.4rem}
+table.orders .col-approved{width:12rem}
+table.orders .col-tier{width:2.6rem}
+table.orders .col-total{width:6.4rem}
+table.orders .col-actions{width:6.4rem}
+table.orders .clip{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+table.orders .who-line,table.orders .pill-row,table.orders .approved-line,table.orders .row-actions{display:flex;align-items:center;gap:4px;min-width:0}
+table.orders .who-line .clip,table.orders .approved-who{flex:1 1 auto;min-width:0}
+table.orders .pill-row{overflow:hidden}
+table.orders .approved-who{color:#777;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+table.orders .approved-when{color:#888;font-size:11px;flex:none}
+table.orders .tier{font-size:12px;font-weight:650}
+table.orders .row-actions{flex-wrap:nowrap;margin:0}
+table.orders .row-more{position:relative}
+table.orders .row-more>summary{list-style:none;cursor:pointer;border:1px solid #ddd;background:#fff;color:#333;border-radius:4px;padding:2px 7px;font-size:12px;line-height:1.4}
+table.orders .row-more>summary::-webkit-details-marker{display:none}
+table.orders .row-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:30;background:#fff;border:1px solid #e5e5e5;border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.12);padding:4px;min-width:190px;display:flex;flex-direction:column;gap:2px}
+table.orders .row-menu .btn{text-align:left;width:100%}
 .btn{background:#C41E3A;color:white;border:none;padding:8px 16px;border-radius:4px;cursor:pointer;text-decoration:none;display:inline-block}
 .btn:disabled{background:#e5e7eb;color:#6b7280;cursor:not-allowed}
 #list-invoice-panel{border:1px solid #fecdd3;border-radius:8px;padding:12px 14px;background:#fff}
@@ -140,18 +186,24 @@ details.section > summary h3{display:inline}
 <option value="invoiced">Invoiced</option>
 </select>
 <button type="button" class="btn" id="order-filter">Filter</button>
-{% if staff_view %}<button type="button" class="btn" id="combined-intercompany">Combined intercompany invoice</button>{% endif %}
 </div>
 {% if staff_view %}
-<p class="note">Combined intercompany invoice: Ora Glass Inc bills Ora Glass (Canada) Inc for the ticked orders. Customer invoices are not changed.</p>
-<form id="packing-upload" style="margin:8px 0 16px">
-<h3 style="color:#333;font-size:16px">Packing lists</h3>
+<div class="combine-bar">
+<button type="button" class="btn" id="combined-intercompany">Combined intercompany invoice</button>
+<p class="note">Ora Glass Inc bills Ora Glass (Canada) Inc for the ticked orders. Customer invoices are not changed.</p>
+</div>
+<details class="pack-card" open>
+<summary>Packing lists</summary>
+<form id="packing-upload">
 <p class="note">Upload production packing lists (PDF, Excel, or CSV). Pieces are matched by production serial number and quantity. A different IGU spec does not block the upload. Uploading the same packing list or rack again replaces that rack.</p>
+<div class="pack-upload-row">
 <input id="packing-files" type="file" multiple accept=".pdf,.csv,.xlsx,.xlsm,application/pdf,text/csv" aria-label="Packing list files">
 <button class="btn" type="submit">Upload packing lists</button>
+</div>
 <div id="packing-review"></div>
 <div id="packing-projects"></div>
 </form>
+</details>
 {% endif %}
 <div id="list-invoice-panel" hidden style="margin:12px 0">
 <p class="note" id="list-invoice-note">The intercompany invoice, when this order needs one, is created for the packed pieces that are not on one yet.</p>
@@ -168,7 +220,7 @@ details.section > summary h3{display:inline}
 <div class="actions"><button type="button" class="btn" id="list-void-confirm">Void order</button><button type="button" class="btn secondary" id="list-void-cancel">Cancel</button></div>
 </div>
 <p class="note" id="order-workload"></p>
-<table>
+<table class="orders">
 <thead><tr id="order-head"></tr></thead>
 <tbody id="order-list"><tr><td style="color:#666">Loading...</td></tr></tbody>
 </table>
@@ -267,10 +319,11 @@ function badgeAnchor(kind, value) {
   if (value === 'sent' || value === 'made') return 'production';
   return 'production';
 }
-function badgeLink(order, kind, css, label, id, value) {
+function badgeLink(order, kind, css, label, id, value, title) {
   const anchor = badgeAnchor(kind, value || '');
   const idAttr = id ? ' id="' + esc(id) + '"' : '';
-  return '<a class="badge ' + esc(css) + '"' + idAttr + ' href="/orders/' + encodeURIComponent(order.id) + '#' + anchor + '">' + esc(label) + '</a>';
+  const titleAttr = title ? ' title="' + esc(title) + '"' : '';
+  return '<a class="badge ' + esc(css) + '"' + idAttr + titleAttr + ' href="/orders/' + encodeURIComponent(order.id) + '#' + anchor + '">' + esc(label) + '</a>';
 }
 function badge(order) {
   const status = order.status || 'approved';
@@ -305,11 +358,11 @@ function openHashedSection() {
 }
 window.addEventListener('hashchange', openHashedSection);
 function orderPdfLink(order) {
-  return '<a class="btn small secondary" id="list-pdf-' + esc(order.id) + '" target="_blank" rel="noopener" href="/api/orders/' + encodeURIComponent(order.id) + '/confirmation.pdf">Print / Download PDF</a>';
+  return '<a class="btn small secondary" id="list-pdf-' + esc(order.id) + '" target="_blank" rel="noopener" title="Print / Download PDF" href="/api/orders/' + encodeURIComponent(order.id) + '/confirmation.pdf">Print / Download PDF</a>';
 }
 function orderExcelLink(order) {
   if (!STAFF || !order.excel_ready) return '';
-  return '<a class="btn small secondary" id="list-excel-' + esc(order.id) + '" href="/api/orders/' + encodeURIComponent(order.id) + '/production.xlsx">Download production Excel</a>';
+  return '<a class="btn small secondary" id="list-excel-' + esc(order.id) + '" title="Download production Excel" href="/api/orders/' + encodeURIComponent(order.id) + '/production.xlsx">Download production Excel</a>';
 }
 function orderOpenLink(order) {
   const review = !!(order.can_release || order.can_respond);
@@ -319,11 +372,11 @@ function orderOpenLink(order) {
 }
 function orderBehalfLink(order) {
   if (!order.can_approve_for_customer) return '';
-  return '<button type="button" class="btn small" id="list-behalf-' + esc(order.id) + '" data-list-behalf="' + esc(order.id) + '">Approve for customer</button>';
+  return '<button type="button" class="btn small" id="list-behalf-' + esc(order.id) + '" data-list-behalf="' + esc(order.id) + '" title="Approve for customer">Approve for customer</button>';
 }
 function orderVoidLink(order) {
   if (!order.can_void) return '';
-  return '<button type="button" class="btn small secondary" id="list-void-' + esc(order.id) + '" data-list-void="' + esc(order.id) + '">Void</button>';
+  return '<button type="button" class="btn small secondary" id="list-void-' + esc(order.id) + '" data-list-void="' + esc(order.id) + '" title="Void">Void</button>';
 }
 function orderInvoiceLink(order) {
   if (!STAFF || order.legacy || order.status === 'voided') return '';
@@ -336,7 +389,70 @@ function orderInvoiceLink(order) {
   }
   if (order.can_invoice_packed === false) return '';
   const fullyPacked = order.pack_status === 'packed' ? '1' : '0';
-  return '<button type="button" class="btn small" id="list-invoice-' + esc(order.id) + '" data-list-invoice="' + esc(order.id) + '" data-needs-intercompany="' + (order.needs_intercompany ? '1' : '0') + '" data-fully-packed="' + fullyPacked + '">Invoice</button>';
+  return '<button type="button" class="btn small" id="list-invoice-' + esc(order.id) + '" data-list-invoice="' + esc(order.id) + '" data-needs-intercompany="' + (order.needs_intercompany ? '1' : '0') + '" data-fully-packed="' + fullyPacked + '" title="Invoice">Invoice</button>';
+}
+function orderMenu(order) {
+  const items = [orderInvoiceLink(order), orderBehalfLink(order), orderVoidLink(order), orderPdfLink(order), orderExcelLink(order)].filter(Boolean);
+  if (!items.length) return '';
+  return '<details class="row-more"><summary aria-label="More actions" title="Invoice, void, PDF, and Excel">⋯</summary><div class="row-menu">' + items.join('') + '</div></details>';
+}
+function shortOrderStatus(order) {
+  const status = order.status || 'approved';
+  const full = order.status_label || status;
+  const names = {
+    submitted: 'Awaiting review',
+    customer_review: 'Awaiting re-approval',
+    reapproved: 'Re-approved',
+    approved: 'Approved',
+    sent: 'Sent',
+    made: 'Made',
+    delivered: 'Delivered',
+    voided: 'Voided'
+  };
+  return {text: names[status] || full, full: full, status: status};
+}
+function shortPackLabel(label) {
+  const text = String(label || '');
+  if (text === 'Partially packed') return 'Partial';
+  return text;
+}
+function shortInvoiceState(order) {
+  const state = order.invoice_state || 'not_invoiced';
+  const full = order.invoice_state_label || 'Not invoiced';
+  const names = {not_invoiced: 'Not invoiced', ready: 'Ready', pending: 'Pending', partial: 'Partial', invoiced: 'Invoiced'};
+  return {text: names[state] || full, full: full, state: state};
+}
+function listStatus(order) {
+  const status = shortOrderStatus(order);
+  let html = badgeLink(order, 'status', status.status, status.text, 'status-badge-' + order.id, status.status, status.full);
+  if (order.remake) html += badgeLink(order, 'remake', 'remake', 'Remake', 'remake-badge-' + order.id, '', 'Remake');
+  if (order.legacy) html += badgeLink(order, 'legacy', 'legacy', 'Legacy', 'legacy-badge-' + order.id, '', 'Legacy');
+  if (order.pack_status_label) html += badgeLink(order, 'pack', order.pack_status || 'partial', shortPackLabel(order.pack_status_label), 'pack-badge-' + order.id, '', order.pack_status_label);
+  const shipLabel = (order.shipping || {}).label || '';
+  if (shipLabel && shipLabel !== 'Not shipped') {
+    const shortShip = shipLabel === 'Partially shipped' ? 'Partial ship' : shipLabel;
+    html += badgeLink(order, 'ship', shipLabel === 'Shipped' ? 'delivered' : 'partial', shortShip, 'ship-badge-' + order.id, '', shipLabel);
+  }
+  return '<span class="pill-row">' + html + '</span>';
+}
+function listInvoice(order) {
+  const invoice = shortInvoiceState(order);
+  return badgeLink(order, 'invoice', invoice.state, invoice.text, 'invoice-badge-' + order.id, '', invoice.full);
+}
+function compactPacific(order) {
+  const raw = order.approved_at || '';
+  const full = order.approved_at_display || raw;
+  if (!raw) return {short: full, full: full};
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return {short: full, full: full || raw};
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  }).formatToParts(parsed);
+  const pick = type => (parts.find(part => part.type === type) || {}).value || '';
+  let hour = pick('hour');
+  if (hour === '24') hour = '00';
+  return {short: pick('year') + '-' + pick('month') + '-' + pick('day') + ' ' + hour + ':' + pick('minute') + ' PT', full: full || raw};
 }
 function lineSqf(item) {
   const each = Number(item && item.sqf);
@@ -378,24 +494,41 @@ function pieceSummary(items) {
 }
 function render(orders) {
   const head = document.getElementById('order-head');
-  const columns = PRICES ? 12 : 10;
+  const columns = (STAFF ? 1 : 0) + 10 + (PRICES ? 2 : 0);
   const workload = document.getElementById('order-workload');
   if (workload) workload.textContent = workloadSummary(orders);
-  head.innerHTML = (STAFF ? '<th></th>' : '') + '<th>Order</th><th>Quote</th><th>Customer</th><th>Project</th><th>Status</th><th class="num">Pcs</th><th class="num">Sq ft</th><th>Invoice</th><th>Approved</th>' + (PRICES ? '<th>Tier</th><th class="num">Total</th>' : '') + '<th></th>';
+  head.innerHTML = (STAFF ? '<th class="col-pick"></th>' : '') + '<th class="col-order">Order</th><th class="col-quote">Quote</th><th class="col-customer">Customer</th><th class="col-project">Project</th><th class="col-status">Status</th><th class="num col-pcs">Pcs</th><th class="num col-sqf">Sq ft</th><th class="col-invoice">Invoice</th><th class="col-approved">Approved</th>' + (PRICES ? '<th class="col-tier">Tier</th><th class="num col-total">Total</th>' : '') + '<th class="col-actions"></th>';
   const body = document.getElementById('order-list');
   if (!orders.length) {
     body.innerHTML = '<tr><td colspan="' + columns + '" style="color:#666">No production orders</td></tr>';
     return;
   }
   body.innerHTML = orders.map(order => {
+    const tier = order.tier || order.tier_label || '';
+    const tierTitle = order.tier_label && order.tier_label !== tier ? order.tier_label : tier;
     const priceCells = PRICES
-      ? '<td>' + esc(order.tier_label || order.tier || '') + '</td><td class="num">' + money(order, order.total) + '</td>'
+      ? '<td class="col-tier"><span class="tier" title="' + esc(tierTitle) + '">' + esc(tier) + '</span></td><td class="num">' + money(order, order.total) + '</td>'
       : '';
-    const when = order.approved_at_display || order.approved_at || '';
+    const when = compactPacific(order);
+    const approvedTip = [order.approved_by, when.full].filter(Boolean).join(' · ');
+    const approved = (order.approved_by || when.short)
+      ? '<span class="approved-line" title="' + esc(approvedTip) + '"><span class="approved-who">' + esc(order.approved_by || '') + '</span><span class="approved-when">' + esc(when.short) + '</span></span>'
+      : '';
     const count = glassPieceCount(order.items);
-    const byAdmin = order.by_admin ? ' <span class="by-admin" style="display:inline-block;background:#9f1830;color:#fff;border-radius:8px;padding:1px 6px;font-size:11px;white-space:nowrap">by admin</span>' : '';
-    const pick = STAFF ? '<td><input type="checkbox" data-combine="' + esc(order.id) + '" aria-label="Select order ' + esc(order.id) + ' for combined intercompany invoice"></td>' : '';
-    return '<tr>' + pick + '<td><a href="/orders/' + esc(order.id) + '">' + esc(orderNumber(order)) + '</a></td><td>' + esc(order.quote_id) + '</td><td>' + esc(order.company || '') + byAdmin + '</td><td>' + esc(order.project || '-') + '</td><td>' + badge(order) + '</td><td class="num" id="order-pcs-' + esc(order.id) + '">' + esc(count.pieces) + '</td><td class="num" id="order-sqf-' + esc(order.id) + '">' + esc(formatSqf(count.sqf)) + '</td><td>' + invoiceBadge(order) + '</td><td>' + esc(order.approved_by || '') + '<br>' + esc(when) + '</td>' + priceCells + '<td><div class="row-actions">' + orderOpenLink(order) + orderInvoiceLink(order) + orderBehalfLink(order) + orderVoidLink(order) + orderPdfLink(order) + orderExcelLink(order) + '</div></td></tr>';
+    const byAdmin = order.by_admin ? '<span class="by-admin" style="display:inline-block;background:#9f1830;color:#fff;border-radius:8px;padding:1px 6px;font-size:11px;white-space:nowrap">by admin</span>' : '';
+    const pick = STAFF ? '<td class="col-pick"><input type="checkbox" data-combine="' + esc(order.id) + '" aria-label="Select order ' + esc(order.id) + ' for combined intercompany invoice"></td>' : '';
+    return '<tr>' + pick
+      + '<td><a href="/orders/' + esc(order.id) + '">' + esc(orderNumber(order)) + '</a></td>'
+      + '<td>' + esc(order.quote_id || '') + '</td>'
+      + '<td><div class="who-line"><span class="clip" title="' + esc(order.company || '') + '">' + esc(order.company || '') + '</span>' + byAdmin + '</div></td>'
+      + '<td><span class="clip" title="' + esc(order.project || '-') + '">' + esc(order.project || '-') + '</span></td>'
+      + '<td>' + listStatus(order) + '</td>'
+      + '<td class="num" id="order-pcs-' + esc(order.id) + '">' + esc(count.pieces) + '</td>'
+      + '<td class="num" id="order-sqf-' + esc(order.id) + '">' + esc(formatSqf(count.sqf)) + '</td>'
+      + '<td>' + listInvoice(order) + '</td>'
+      + '<td>' + approved + '</td>'
+      + priceCells
+      + '<td class="col-actions"><div class="row-actions">' + orderOpenLink(order) + orderMenu(order) + '</div></td></tr>';
   }).join('');
 }
 function totalsTable(order) {
@@ -1420,18 +1553,19 @@ async function loadCustomers() {
 function renderPackingReview(payload) {
   const box = document.getElementById('packing-review');
   if (!box) return;
-  const saved = (payload.saved || []).map(row => '<p class="note">Saved on ' + esc(row.company) + ' / ' + esc(row.project) + ' · ' + esc(row.pack_status_label || 'Not packed') + ' · BO ' + esc((row.totals || {}).bo) + ((row.unmatched || []).length ? ' · Unmatched serials: ' + (row.unmatched || []).map(item => esc(item.serial == null ? 'none' : item.serial)).join(', ') : '') + '</p>').join('');
+  const saved = (payload.saved || []).map(row => '<li>Saved on ' + esc(row.company) + ' / ' + esc(row.project) + ' · ' + esc(row.pack_status_label || 'Not packed') + ' · BO ' + esc((row.totals || {}).bo) + ((row.unmatched || []).length ? ' · Unmatched serials: ' + (row.unmatched || []).map(item => esc(item.serial == null ? 'none' : item.serial)).join(', ') : '') + '</li>').join('');
   const review = (payload.review || []).map(row => {
     const orders = row.customer_locked ? (row.choices || []) : (row.orders || []);
     const choices = '<option value="">Choose an order</option><option value="legacy">Not an ERP order (made before the ERP)</option>' + orders.map(order => '<option value="' + esc(order.id) + '" data-customer="' + esc(order.customer_id) + '"' + (row.customer_locked ? '' : ' hidden') + '>' + esc(order.id) + ' ' + esc(order.company) + ' / ' + esc(order.project) + '</option>').join('');
     const customers = (row.customers || []).map(customer => '<option value="' + esc(customer.id) + '">' + esc(customer.name) + '</option>').join('');
     const customerPick = row.customer_locked ? '' : '<select data-customer="' + esc(row.id) + '" aria-label="Customer for ' + esc(row.filename || 'packing list') + '"><option value="">Choose a customer</option>' + customers + '</select>';
-    return '<div class="note" style="margin-top:8px"><strong>' + esc(row.filename || 'Packing list') + '</strong> · ' + esc(row.message || '')
-      + '<div class="filters">' + customerPick
+    return '<div class="pack-match"><p class="pack-file"><strong>' + esc(row.filename || 'Packing list') + '</strong></p>'
+      + (row.message ? '<p class="note warn">' + esc(row.message) + '</p>' : '')
+      + '<div class="pack-controls">' + customerPick
       + '<select data-inbox="' + esc(row.id) + '" aria-label="Order for ' + esc(row.filename || 'packing list') + '">' + (choices || '<option value="">Choose an order</option>') + '</select>'
       + '<button type="button" class="btn small" data-assign="' + esc(row.id) + '">Save on this order</button></div></div>';
   }).join('');
-  box.innerHTML = saved + review;
+  box.innerHTML = (saved ? '<ul class="pack-list">' + saved + '</ul>' : '') + review;
 }
 async function loadPacking() {
   if (!STAFF) return;
@@ -1445,7 +1579,7 @@ async function loadPacking() {
   if (!groups.length) {
     if (box) box.innerHTML = '';
   } else {
-    box.innerHTML = groups.map(group => '<p class="note"><a href="/orders/' + esc(group.order_id) + '">' + esc(group.company) + ' / ' + esc(group.project) + '</a> · ' + esc(group.pack_status_label || 'Not packed') + ' · Ordered ' + esc((group.totals || {}).ordered || 0) + ' · Packed ' + esc((group.totals || {}).packed || 0) + ' · BO ' + esc((group.totals || {}).bo || 0) + '</p>').join('');
+    box.innerHTML = '<ul class="pack-list">' + groups.map(group => '<li><a href="/orders/' + esc(group.order_id) + '">' + esc(group.company) + ' / ' + esc(group.project) + '</a> · ' + esc(group.pack_status_label || 'Not packed') + ' · Ordered ' + esc((group.totals || {}).ordered || 0) + ' · Packed ' + esc((group.totals || {}).packed || 0) + ' · BO ' + esc((group.totals || {}).bo || 0) + '</li>').join('') + '</ul>';
   }
   if (!review) return;
   if ((body.inbox || []).length) renderPackingReview({saved: [], review: body.inbox});
@@ -1480,6 +1614,11 @@ if (combinedIntercompany) combinedIntercompany.addEventListener('click', async (
   const body = await res.json().catch(() => ({}));
   if (!res.ok) { alert(body.error || 'Could not issue the combined intercompany invoice.'); return; }
   if (body.pdf_url) window.location = body.pdf_url;
+});
+document.addEventListener('click', event => {
+  document.querySelectorAll('table.orders .row-more[open]').forEach(menu => {
+    if (!menu.contains(event.target)) menu.removeAttribute('open');
+  });
 });
 const orderList = document.getElementById('order-list');
 if (orderList) orderList.addEventListener('click', async event => {
