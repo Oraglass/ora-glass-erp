@@ -99,6 +99,9 @@ def test_editing_a_draft_keeps_the_quote_number_and_reprices_at_its_tier(client)
     assert b'Editing quote #' in calculator.data
     assert b'Duplicate line' in calculator.data
     assert b'class="igu-name"' in calculator.data
+    assert b'-webkit-line-clamp' not in calculator.data
+    assert b'max-height:2.7em' not in calculator.data
+    assert b'white-space:normal' in calculator.data
     assert b'class="line-actions"' in calculator.data
     assert b'Update line' in calculator.data
     assert b'openSizeIndex === i' in calculator.data
