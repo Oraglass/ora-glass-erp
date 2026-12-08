@@ -57,8 +57,13 @@ def _post_file(client, quote_id, filename, payload):
 
 def test_pages_offer_import_another_file(client):
     write_user('admin@test.com', 'admin')
+    _open_windows()
     login(client, 'admin@test.com')
-    assert b'Import another file' in client.get('/quote-history').data
+    quote = _orgadata_quote(client)
+    detail = client.get(f"/quote-history/{quote['id']}")
+    assert detail.status_code == 200
+    assert b'Import another file' in detail.data
+    assert b'target="_blank"' in client.get('/quote-history').data
     assert b'Import another file' in client.get('/orders').data
 
 

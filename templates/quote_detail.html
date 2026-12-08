@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ORA Glass ERP - Quote #{{ quote.number if quote.number not in (none, '') else quote.id }}</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',Arial,sans-serif;background:#f5f5f5;color:#222}
+.container{max-width:1100px;margin:20px auto;padding:0 20px}
+.card{background:#fff;border-radius:8px;padding:22px}
+h2{font-size:22px;color:#333;font-weight:650}
+.back{display:inline-block;margin-bottom:12px;color:#C41E3A;font-size:13px;text-decoration:none}
+.meta{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px 20px;margin:16px 0 8px}
+.meta dt{font-size:11px;color:#777;letter-spacing:.03em;text-transform:uppercase}
+.meta dd{margin-top:2px;font-size:14px;line-height:1.35}
+.meta a{color:#C41E3A}
+.note{color:#666;font-size:12px;line-height:1.4}
+.files{display:flex;flex-wrap:wrap;gap:8px}
+.files a,.files span{font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:14px}
+th{background:#f5f5f5;padding:8px 10px;text-align:left;border-bottom:2px solid #ddd}
+td{padding:8px 10px;border-bottom:1px solid #eee;vertical-align:top}
+td.num,th.num{text-align:right}
+.size-imperial{display:block}
+.size-metric{display:block;color:#666;font-size:12px;line-height:1.3}
+.remark{display:block;color:#555;font-size:12px;margin-top:2px}
+.summary{margin-top:12px}
+.summary p{margin-top:6px}
+.btn{background:#C41E3A;color:#fff;border:none;padding:8px 14px;border-radius:4px;cursor:pointer;font-size:13px}
+.btn-secondary{background:#fff;color:#333;border:1px solid #ccc;text-decoration:none;display:inline-block}
+.actions{display:flex;gap:8px;align-items:center;margin-top:16px;flex-wrap:wrap}
+.log{margin:8px 0 12px}
+.log h3{font-size:13px;color:#333;margin-bottom:4px}
+.log li{font-size:12px;color:#555;margin-left:16px}
+</style>
+</head>
+<body>
+{% set show_back = true %}
+{% include 'partials/header.html' %}
+<div class="container"><div class="card">
+<a class="back" href="{{ url_for('quote_history') }}">← Quote History</a>
+<h2>Quote #{{ quote.number if quote.number not in (none, '') else quote.id }}</h2>
+{% if quote.acting_label %}<p class="note" id="acting-label">{{ quote.acting_label }}</p>{% endif %}
+{% if quote.edited_at %}<p class="note" id="quote-edited">Edited {{ quote.edited_at }} by {{ quote.edited_by or '' }}</p>{% endif %}
+<dl class="meta">
+<div><dt>Customer</dt><dd>{{ quote.company or 'ORA' }}</dd></div>
+<div><dt>Project</dt><dd>{{ quote.project or '—' }}</dd></div>
+{% if quote.po %}<div><dt>PO / reference</dt><dd>{{ quote.po }}</dd></div>{% endif %}
+{% if quote.reference_date %}<div><dt>Reference date</dt><dd>{{ quote.reference_date }}</dd></div>{% endif %}
+{% if person.person %}<div><dt>Person in charge</dt><dd>{{ person.person }}</dd></div>{% endif %}
+{% if quote.source %}<div><dt>Source</dt><dd>{{ quote.source }}</dd></div>{% endif %}
+{% if quote.job_address %}<div><dt>Job address</dt><dd>{{ quote.job_address }}</dd></div>{% endif %}
+{% if quote.has_source_pdf or quote.source_filenames %}
+<div><dt>Original PDF</dt><dd class="files">
+{% if quote.has_source_pdf %}<a href="/api/quotes/{{ quote.id }}/source-pdf">{{ quote.source_filename or 'ORGADATA GLASS ORDER PDF' }}</a>{% endif %}
+{% for name in quote.source_filenames if name and name != quote.source_filename %}<span>{{ name }}</span>{% endfor %}
+</dd></div>
+{% endif %}
+</dl>
+{% if quote.revisions %}
+<div class="log" id="quote-revisions"><h3>Revision history</h3><ul>
+{% for rev in quote.revisions %}
+<li>Revision {{ rev.number }} · {{ rev.user }} · {{ rev.at }}{% if rev.note %} · {{ rev.note }}{% endif %}</li>
+{% endfor %}
+</ul></div>
+{% endif %}
+{% if person.notes %}<p class="note">{{ person.notes }}</p>{% endif %}
+{% if show_fx_rate and quote.fx_rate %}<p class="note">USD/CAD {{ quote.fx_rate }}</p>{% endif %}
+<p class="note" id="quote-piece-summary">{{ summary.pieces }}</p>
+<table>
+<thead><tr><th>#</th><th>Line</th><th>Floor</th><th class="num">Qty</th><th class="num">Amount</th></tr></thead>
+<tbody>
+{% for line in lines %}
+<tr>
+<td>{{ line.number }}</td>
+<td>{{ line.name }}{% if line.remarks %}<span class="remark">{{ line.remarks }}</span>{% endif %}{% if line.size_imperial %}<span class="size-imperial">{{ line.size_imperial }}</span><span class="size-metric">{{ line.size_metric }}</span>{% elif line.size_text %}<span class="note">{{ line.size_text }}</span>{% endif %}</td>
+<td>{{ line.floor }}</td>
+<td class="num">{{ line.pcs }}</td>
+<td class="num">${{ line.amount }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+<div class="summary">
+{% for line in summary.tax_lines %}<p class="note">{{ line.label }}: ${{ line.amount }}</p>{% endfor %}
+{% if summary.tax_label %}<p class="note">Tax: {{ summary.tax_label }}</p>{% endif %}
+{% if summary.discount_amount %}<p style="margin-top:8px;font-weight:600">Additional discount ({{ summary.discount_percent }}%)  -${{ summary.discount_amount }}</p>{% endif %}
+{% if staff_tools and summary.addon %}<p class="note">Add-on % used on this quote: {{ summary.addon }}</p>{% endif %}
+{% if summary.extras %}<p class="note">Extras</p><ul>{% for extra in summary.extras %}<li>{{ extra.label }} ${{ extra.amount }}</li>{% endfor %}</ul>{% endif %}
+<p style="margin-top:8px;font-weight:650">{{ summary.currency }} ${{ summary.total }}</p>
+</div>
+{% if quote.append_blocked %}<p class="note" id="append-blocked">{{ quote.append_blocked }}</p>{% endif %}
+{% if quote.can_append_file %}
+<div class="actions" id="append-import"><input type="file" id="append-file" accept="{% if quote.import_kind == 'orgadata' %}application/pdf,.pdf{% else %}.pdf,.xlsx,.xls,.csv,application/pdf{% endif %}" aria-label="Another order file"> <button type="button" class="btn" id="append-import-btn">Import another file</button></div>
+<p class="note" id="append-import-message"></p>
+<div id="append-review"></div>
+{% endif %}
+<div class="actions">
+{% if quote.can_edit %}<a class="btn btn-secondary" href="/quotes?edit={{ quote.id }}">Edit quote</a>{% endif %}
+<button type="button" class="btn" id="copy-quote">Copy quote</button>
+</div>
+</div></div>
+<script>
+const quote = {{ quote|tojson }};
+function esc(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function productOptions(names, selected) {
+  return '<option value=""></option>' + (names || []).map(name => '<option value="' + esc(name) + '"' + (name === selected ? ' selected' : '') + '>' + esc(name) + '</option>').join('');
+}
+function bindAppendImport(current) {
+  const button = document.getElementById('append-import-btn');
+  if (!button || !current) return;
+  const note = document.getElementById('append-import-message');
+  function say(text) { if (note) note.textContent = text || ''; }
+  async function send(body, json) {
+    const res = await fetch('/api/quotes/' + encodeURIComponent(current.id) + '/import-file', json ? {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+    } : {method: 'POST', body: body});
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) { say(payload.error || 'The file was not added.'); return; }
+    if (payload.needs_review) { renderAppendReview(payload, send, say); return; }
+    window.location.reload();
+  }
+  button.addEventListener('click', () => {
+    const file = document.getElementById('append-file').files[0];
+    if (!file) { say('Choose a file.'); return; }
+    const body = new FormData();
+    body.append('file', file);
+    send(body, false);
+  });
+}
+function renderAppendReview(data, send, say) {
+  const box = document.getElementById('append-review');
+  if (!box) return;
+  if (data.import_kind === 'orgadata') {
+    const blocks = (data.blocks || []).map((block, index) => {
+      const lites = (block.lites || []).map((lite, liteIndex) => '<label class="note">' + esc(lite.source || 'Glass') + '<select data-lite="' + liteIndex + '">' + productOptions(data.glass, lite.product) + '</select> <select data-temper="' + liteIndex + '"><option value="yes"' + (lite.temper === 'yes' ? ' selected' : '') + '>Tempered</option><option value="n/a"' + (lite.temper !== 'yes' ? ' selected' : '') + '>Not tempered</option></select></label>').join('');
+      const spacers = (block.spacers || []).map((spacer, spacerIndex) => '<label class="note">Spacer ' + esc(spacer.gap_mm || '') + '<select data-spacer="' + spacerIndex + '">' + productOptions(data.spacers, spacer.product) + '</select></label>').join('');
+      return '<div data-append-block="' + index + '"><p><strong>' + esc(block.name || 'Glass') + '</strong></p>' + lites + spacers + '</div>';
+    }).join('');
+    box.innerHTML = '<p class="note">' + esc(data.error || 'Match the glass and spacer, then add the lines.') + '</p>' + blocks + '<button type="button" class="btn" id="append-confirm">Add these lines</button>';
+    document.getElementById('append-confirm').addEventListener('click', () => {
+      const blocks = [];
+      box.querySelectorAll('[data-append-block]').forEach(section => {
+        const lites = [];
+        section.querySelectorAll('[data-lite]').forEach(select => {
+          const temper = section.querySelector('[data-temper="' + select.getAttribute('data-lite') + '"]');
+          lites.push({product: select.value, temper: temper ? temper.value : 'n/a'});
+        });
+        const spacers = [];
+        section.querySelectorAll('[data-spacer]').forEach(select => spacers.push({product: select.value}));
+        blocks.push({lites: lites, spacers: spacers});
+      });
+      send({import_id: data.import_id, blocks: blocks, remember: true}, true);
+    });
+    return;
+  }
+  if (data.status === 'choose_template') {
+    const options = (data.templates || []).map(row => '<option value="' + esc(row.id) + '">' + esc(row.name) + '</option>').join('');
+    box.innerHTML = '<label class="note">Template <select id="append-template">' + options + '</select></label> <button type="button" class="btn" id="append-confirm">Read with this template</button>';
+    document.getElementById('append-confirm').addEventListener('click', () => {
+      send({import_id: data.import_id, template_id: Number(document.getElementById('append-template').value)}, true);
+    });
+    return;
+  }
+  const glass = (data.unmatched_glass || []).map(name => '<label class="note">' + esc(name) + '<select data-map="glass" data-raw="' + esc(name) + '">' + productOptions(data.glass, '') + '</select></label>').join('');
+  const spacer = (data.unmatched_spacer || []).map(name => '<label class="note">' + esc(name) + '<select data-map="spacer" data-raw="' + esc(name) + '">' + productOptions(data.spacers, '') + '</select></label>').join('');
+  box.innerHTML = '<p class="note">' + esc(data.error || 'Match each name, then add the lines.') + '</p>' + glass + spacer + '<button type="button" class="btn" id="append-confirm">Add these lines</button>';
+  document.getElementById('append-confirm').addEventListener('click', () => {
+    const glassMap = {};
+    const spacerMap = {};
+    let missing = false;
+    box.querySelectorAll('select[data-map]').forEach(select => {
+      if (!select.value) missing = true;
+      const bucket = select.getAttribute('data-map') === 'spacer' ? spacerMap : glassMap;
+      bucket[select.getAttribute('data-raw')] = select.value;
+    });
+    if (missing) { say('Choose a product for every name.'); return; }
+    send({import_id: data.import_id, glass: glassMap, spacer: spacerMap, remember: true}, true);
+  });
+}
+document.getElementById('copy-quote').addEventListener('click', async () => {
+  const res = await fetch('/api/quotes/' + encodeURIComponent(quote.id) + '/copy', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) { alert(body.error || 'Could not copy the quote'); return; }
+  window.location = '/quotes?draft=' + encodeURIComponent(body.id);
+});
+bindAppendImport(quote);
+</script>
+</body>
+</html>

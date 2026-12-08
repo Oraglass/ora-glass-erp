@@ -139,7 +139,8 @@ def test_impersonation_keeps_records_on_the_customer_and_labels_the_admin(client
     assert seen.get_json()['by_admin'] is True
     history = client.get('/quote-history')
     assert b'by admin' in history.data
-    assert b'acting-label' in history.data
+    detail = client.get(f'/quote-history/{quote_id}')
+    assert b'acting-label' in detail.data
     listed = client.get('/api/quotes').get_json()
     assert any(row['id'] == quote_id and row['by_admin'] and row['acting_label'] == LABEL for row in listed)
     order_view = client.get(f"/api/orders/{order['id']}")

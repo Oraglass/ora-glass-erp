@@ -16,7 +16,7 @@ from io import BytesIO
 from zoneinfo import ZoneInfo
 
 import click
-from flask import Flask, flash, jsonify, redirect, render_template, request, send_file, session, url_for
+from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
 from flask.sessions import SecureCookieSessionInterface
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -4108,6 +4108,25 @@ def quote_history():
     )
 
 
+@app.route('/quote-history/<int:quote_id>')
+@module_required('quote-history')
+def quote_history_detail(quote_id):
+    user = current_user()
+    quote = _visible_quote(user, quote_id)
+    if not quote:
+        abort(404)
+    shown = _with_quote_tax(_quote_for_viewer(quote, user))
+    return render_template(
+        'quote_detail.html',
+        quote=shown,
+        lines=_quote_line_views(shown),
+        summary=_quote_detail_summary(shown),
+        person=_person_and_notes(shown),
+        show_fx_rate=user.get('role') != 'customer',
+        staff_tools=user.get('role') != 'customer',
+    )
+
+
 def _book_page_flags(user):
     return {
         'note': scope_note(),
@@ -6900,6 +6919,36 @@ def _source_filenames(quote):
     return names
 
 
+def _source_name_set(names):
+    found = set()
+    for name in names or []:
+        text = str(name or '').strip()
+        if text:
+            found.add(text)
+    return found
+
+
+def line_remark_text(item, source_names):
+    """A remark that is only the source file name is not a user remark."""
+    remark = str((item or {}).get('remarks') or '').strip()
+    if not remark:
+        return ''
+    names = source_names if isinstance(source_names, set) else _source_name_set(source_names)
+    line_name = str((item or {}).get('source_filename') or '').strip()
+    if line_name and line_name not in names:
+        names = set(names)
+        names.add(line_name)
+    return '' if remark in names else remark
+
+
+def _drop_source_filename_remarks(items, filename):
+    names = _source_name_set([filename])
+    for item in items or []:
+        if isinstance(item, dict) and str(item.get('remarks') or '').strip() and not line_remark_text(item, names):
+            item.pop('remarks', None)
+    return items
+
+
 def _stamp_import_lines(items, filename):
     number = 1
     for item in items or []:
@@ -6908,6 +6957,7 @@ def _stamp_import_lines(items, filename):
         item['line_number'] = number
         item['source_filename'] = filename
         number += 1
+    _drop_source_filename_remarks(items, filename)
     return items
 
 
@@ -6941,7 +6991,109 @@ def _number_new_lines(items, filename, start):
         item['line_number'] = number
         item['source_filename'] = filename
         number += 1
+    _drop_source_filename_remarks(items, filename)
     return items
+
+
+def _format_money(value):
+    try:
+        number = round(float(value or 0), 2)
+    except (TypeError, ValueError):
+        number = 0.0
+    sign = '-' if number < 0 else ''
+    return sign + f'{abs(number):,.2f}'
+
+
+def _person_and_notes(quote):
+    text = str((quote or {}).get('notes') or '').strip()
+    prefix = 'person in charge:'
+    if text.lower().startswith(prefix):
+        rest = text.split(':', 1)[1].strip()
+        first, _, more = rest.partition('\n')
+        return {'person': first.strip(), 'notes': more.strip()}
+    return {'person': '', 'notes': text}
+
+
+def _quote_line_views(quote):
+    names = _source_name_set(_source_filenames(quote))
+    rows = []
+    number = 0
+    for item in (quote or {}).get('items') or []:
+        if not isinstance(item, dict):
+            continue
+        charge = item.get('kind') in _CHARGE_KINDS
+        if not charge:
+            number += 1
+        label = str(item.get('size_label') or '')
+        match = re.fullmatch(r'(.*) in \((.*) mm\)', label)
+        amount = item.get('total') if item.get('total') not in (None, '') else item.get('price')
+        rows.append({
+            'number': '' if charge else number,
+            'name': item.get('name') or '',
+            'remarks': line_remark_text(item, names),
+            'size_imperial': (match.group(1) + ' in') if match else '',
+            'size_metric': (match.group(2) + ' mm') if match else '',
+            'size_text': '' if match else label,
+            'floor': item.get('floor') or item.get('mark') or '',
+            'pcs': '' if item.get('pcs') in (None, '') else item.get('pcs'),
+            'amount': _format_money(amount),
+        })
+    return rows
+
+
+def _quote_detail_summary(quote):
+    items = (quote or {}).get('items') or []
+    subtotal = 0.0
+    glass = 0
+    pieces = 0.0
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        try:
+            subtotal += float(item.get('total') or item.get('price') or 0)
+        except (TypeError, ValueError):
+            pass
+        if item.get('kind') in _CHARGE_KINDS:
+            continue
+        glass += 1
+        try:
+            qty = float(item.get('pcs') or 0)
+        except (TypeError, ValueError):
+            qty = 0
+        if qty > 0:
+            pieces += qty
+    tax_lines = []
+    tax_sum = 0.0
+    for line in (quote or {}).get('tax_lines') or []:
+        try:
+            amount = float(line.get('amount') or 0)
+        except (TypeError, ValueError):
+            amount = 0.0
+        tax_sum += amount
+        rate = str(line.get('rate') or '').strip()
+        tax_lines.append({
+            'label': f"{line.get('name') or 'Tax'} {rate}%".strip(),
+            'amount': _format_money(amount),
+        })
+    try:
+        discount = float((quote or {}).get('additional_discount_amount') or 0)
+    except (TypeError, ValueError):
+        discount = 0.0
+    piece_count = int(pieces) if pieces == int(pieces) else pieces
+    return {
+        'pieces': f"{glass} line{'' if glass == 1 else 's'} · {piece_count} piece{'' if piece_count == 1 else 's'}",
+        'discount_percent': (quote or {}).get('additional_discount_percent') or 0,
+        'discount_amount': _format_money(discount) if discount else '',
+        'tax_lines': tax_lines,
+        'tax_label': '' if tax_lines else ((quote or {}).get('tax_label') or ''),
+        'total': _format_money(subtotal - discount + tax_sum),
+        'currency': str((quote or {}).get('currency') or '').upper(),
+        'addon': (quote or {}).get('price_addon_percent') or 0,
+        'extras': [
+            {'label': charge.get('label') or '', 'amount': _format_money(charge.get('amount') or 0)}
+            for charge in ((quote or {}).get('extra_charges') or []) if isinstance(charge, dict)
+        ],
+    }
 
 
 def _remember_source_file(quote, filename, stored):

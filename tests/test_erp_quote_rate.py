@@ -69,7 +69,7 @@ def test_cad_quote_stores_the_rate_and_ignores_a_later_change(client):
     history = client.get('/api/quotes').get_json()
     listed = next(row for row in history if row['id'] == quote_id)
     assert listed['fx_rate'] == 1.25
-    history_page = client.get('/quote-history')
+    history_page = client.get(f'/quote-history/{quote_id}')
     assert b'USD/CAD' in history_page.data
     order_page = client.get(f"/orders/{order['id']}")
     assert b'USD/CAD' in order_page.data
@@ -93,6 +93,7 @@ def test_cad_quote_stores_the_rate_and_ignores_a_later_change(client):
     assert b'Currency is CAD for this company.' in customer_quotes.data
     customer_history = client.get('/quote-history')
     assert b'USD/CAD' not in customer_history.data
+    assert b'USD/CAD' not in client.get(f'/quote-history/{quote_id}').data
     customer_orders = client.get('/orders')
     assert b'USD/CAD' not in customer_orders.data
     assert b'FXUSDCAD' not in customer_orders.data

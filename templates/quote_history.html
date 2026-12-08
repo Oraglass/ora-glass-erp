@@ -8,17 +8,51 @@
 body{font-family:'Segoe UI',Arial,sans-serif;background:#f5f5f5}
 .header{background:#C41E3A;color:white;padding:15px 30px;display:flex;justify-content:space-between;align-items:center}
 .header h1{font-size:22px}.header a{color:white;text-decoration:none}
-.container{max-width:1200px;margin:20px auto;padding:0 20px}
-.card{background:white;border-radius:8px;padding:20px}
-.filters{display:flex;gap:15px;margin-bottom:20px;flex-wrap:wrap;align-items:center}
-.filters select,.filters input{padding:8px;border:1px solid #ddd;border-radius:4px;font-size:13px}
+.container{max-width:1480px;margin:20px auto;padding:0 20px}
+.card{background:white;border-radius:8px;padding:16px 18px}
+.filters{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center}
+.filters select,.filters input{padding:6px 8px;border:1px solid #ddd;border-radius:4px;font-size:12px}
 .btn{background:#C41E3A;color:white;border:none;padding:8px 16px;border-radius:4px;cursor:pointer}
 .btn-secondary{background:#fff;color:#333;border:1px solid #ccc}
-table{width:100%;border-collapse:collapse;font-size:13px}
-.size-imperial{display:block}
-.size-metric{display:block;color:#666;font-size:12px;line-height:1.3}
-th{background:#f5f5f5;padding:10px;text-align:left;border-bottom:2px solid #ddd}
-td{padding:10px;border-bottom:1px solid #eee}
+table.history{width:100%;border-collapse:collapse;font-size:12.5px;table-layout:fixed}
+.history th,.history td{padding:6px 8px;border-bottom:1px solid #eee;vertical-align:middle;white-space:nowrap;height:36px}
+.history th{background:#f5f5f5;text-align:left;border-bottom:2px solid #ddd;font-weight:600}
+.history td.num,.history th.num{text-align:right}
+.history .col-num{width:3.4rem}
+.history .col-when{width:8.8rem}
+.history .col-user{width:8.6rem}
+.history .col-customer{width:7.2rem}
+.history .col-project{width:6.6rem}
+.history .col-pcs{width:2.8rem}
+.history .col-currency{width:3.6rem}
+.history .col-total{width:5.4rem}
+.history .col-type{width:3rem}
+.history .col-status{width:12.4rem}
+.history .col-actions{width:7.8rem}
+.clip{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.when-time{color:#888;font-size:11px;margin-left:4px}
+.user-email{color:#777;font-size:11.5px}
+.product-line,.user-line,.row-actions,.status-line{display:flex;align-items:center;gap:6px;min-width:0}
+.product-line .clip,.user-line .clip{flex:1 1 auto;min-width:0}
+.more-badge{flex:none;color:#777;background:#f3f3f3;border-radius:8px;padding:0 6px;font-size:11px}
+.warn-icon{flex:none;width:16px;height:16px;border-radius:50%;background:#fff1f2;color:#9f1239;font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;cursor:help}
+.pill{display:inline-block;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:600;line-height:1.5}
+.pill-ok{background:#e8f6ee;color:#166534}
+.pill-wait{background:#fff7ed;color:#9a3412}
+.pill-work{background:#eff6ff;color:#1d4ed8}
+.pill-draft{background:#f3f4f6;color:#374151}
+.pill-void{background:#f3f4f6;color:#6b7280}
+.po-link{font-size:11px;color:#C41E3A;text-decoration:none;white-space:nowrap}
+.row-actions .pdf-btn,.row-actions .detail-btn,.more-actions summary{border:1px solid #ddd;background:#fff;color:#333;border-radius:4px;padding:2px 7px;font-size:11px;cursor:pointer;line-height:1.4;text-decoration:none}
+.row-actions .pdf-btn{background:#C41E3A;color:#fff;border-color:#C41E3A}
+.more-actions{position:relative}
+.more-actions summary{list-style:none}
+.more-actions summary::-webkit-details-marker{display:none}
+.more-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:30;background:#fff;border:1px solid #e5e5e5;border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.12);padding:4px;min-width:168px;display:flex;flex-direction:column;gap:2px}
+.more-menu button{text-align:left;background:#fff;border:0;padding:6px 8px;border-radius:4px;cursor:pointer;font-size:12px;color:#333}
+.more-menu button:hover{background:#f6f6f6}
+.more-menu button:disabled{color:#999;cursor:not-allowed;background:#f5f5f5}
+.more-menu .order-btn{color:#C41E3A}
 .sort-btn{background:none;border:0;font:inherit;font-weight:600;cursor:pointer;padding:0;color:#333}
 .sort-btn:hover,.sort-btn:focus-visible{color:#C41E3A}
 .modal{display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);justify-content:center;align-items:center;z-index:20}
@@ -52,15 +86,18 @@ td{padding:10px;border-bottom:1px solid #eee}
 {% endif %}
 <button class="btn" type="button" id="apply-filters">Filter</button>
 </div>
-<table>
+<table class="history">
+<colgroup>
+<col class="col-num"><col class="col-when"><col class="col-user"><col class="col-customer"><col class="col-project"><col>
+<col class="col-pcs"><col class="col-currency"><col class="col-total"><col class="col-type"><col class="col-status"><col class="col-actions">
+</colgroup>
 <thead><tr>
-<th>Quote #</th><th>Date</th><th>Time</th><th>User</th><th>Customer</th><th>Project</th><th>Product</th><th class="num">Pcs</th><th>Currency</th>
-<th>{% if staff_tools %}<button type="button" id="sort-total" class="sort-btn">Total</button>{% else %}Total{% endif %}</th>
+<th>Quote #</th><th>Date</th><th>User</th><th>Customer</th><th>Project</th><th>Product</th><th class="num">Pcs</th><th>Currency</th>
+<th class="num">{% if staff_tools %}<button type="button" id="sort-total" class="sort-btn">Total</button>{% else %}Total{% endif %}</th>
 <th>Type</th><th>Status</th><th></th>
 </tr></thead>
-<tbody id="quote-list"><tr><td colspan="13" style="text-align:center;color:#666">No quotes found</td></tr></tbody>
+<tbody id="quote-list"><tr><td colspan="12" style="text-align:center;color:#666">No quotes found</td></tr></tbody>
 </table>
-<div id="quote-detail"></div>
 </div></div>
 {% if staff_order %}
 <div class="modal" id="order-modal">
@@ -211,54 +248,77 @@ function glassPieceCount(items) {
   }, 0);
   return {lines: glass.length, pieces: pieces};
 }
-function pieceSummary(items) {
-  const count = glassPieceCount(items);
-  return count.lines + ' line' + (count.lines === 1 ? '' : 's')
-    + ' · ' + count.pieces + ' piece' + (count.pieces === 1 ? '' : 's');
+function productNames(quote) {
+  const glass = (quote.items || []).filter(item => item && item.kind !== 'irregular_surcharge' && item.kind !== 'dwg_creation');
+  const source = glass.length ? glass : (quote.items || []);
+  return source.map(item => (item && item.name) ? item.name : String(item || '')).filter(Boolean);
 }
-function productLabel(quote) {
-  const items = quote.items || [];
-  if (!items.length) return '-';
-  const parts = items.map(item => (item && item.name) ? item.name : String(item || ''));
-  if (parts.length <= 1) return parts[0].substring(0, 50);
-  return parts[0].substring(0, 40) + '... +' + (parts.length - 1) + ' more';
+function shortStatus(label) {
+  const text = String(label || '');
+  if (text === 'Approved for order' || text === 'Approved') return {text: 'Approved', tone: 'ok'};
+  if (text.indexOf('awaiting customer re-approval') >= 0 || / review$/.test(text)) return {text: 'Awaiting re-approval', tone: 'wait'};
+  if (text.indexOf('awaiting Ora Glass review') >= 0 || text === 'Submitted - awaiting Ora Glass review') return {text: 'Awaiting review', tone: 'wait'};
+  if (text === 'Re-approved by customer') return {text: 'Re-approved', tone: 'ok'};
+  if (text === 'Sent to production') return {text: 'Sent', tone: 'work'};
+  if (text === 'Made') return {text: 'Made', tone: 'work'};
+  if (text === 'Delivered') return {text: 'Delivered', tone: 'ok'};
+  if (text === 'Voided') return {text: 'Voided', tone: 'void'};
+  return {text: text || '-', tone: 'draft'};
+}
+function statusCell(quote) {
+  if (quote.order_id) {
+    const full = quote.order_status || 'Approved for order';
+    const short = shortStatus(full);
+    return '<span class="status-line"><span class="pill pill-' + short.tone + '" title="' + esc(full) + '">' + esc(short.text) + '</span><a class="po-link" href="/orders/' + esc(quote.order_id) + '">PO #' + esc(quote.order_id) + '</a></span>';
+  }
+  if (quote.status === 'draft') return '<span class="pill pill-draft">Draft</span>';
+  if (quote.status === 'void' || quote.status === 'voided') return '<span class="pill pill-void">Voided</span>';
+  if (quote.status) return '<span class="pill pill-draft">' + esc(quote.status) + '</span>';
+  return '-';
+}
+function piecesText(quote) {
+  if (quote.type !== 'size') return '-';
+  return String(glassPieceCount(quote.items).pieces);
 }
 function renderQuotes(rows) {
   const tbody = document.getElementById('quote-list');
   if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="13" style="text-align:center;color:#666">No quotes found</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="12" style="text-align:center;color:#666">No quotes found</td></tr>';
     return;
   }
   tbody.innerHTML = rows.map(quote => {
     const subtotal = (quote.items || []).reduce((sum, item) => sum + parseFloat(item.total || item.price || 0), 0);
     const taxSum = (quote.tax_lines || []).reduce((sum, line) => sum + Number(line.amount || 0), 0);
     const total = subtotal - (Number(quote.additional_discount_amount) || 0) + taxSum;
-    let status = '-';
-    if (quote.order_id) {
-      const label = quote.order_status || 'Approved for order';
-      status = esc(label) + '. <a href="/orders/' + esc(quote.order_id) + '">Used for production order ' + esc(quote.order_id) + '</a>';
-    } else if (quote.status === 'draft') {
-      status = 'Draft';
-    }
-    let action = '<button type="button" data-id="' + esc(quote.id) + '" class="pdf-btn" style="background:#C41E3A;color:white;border:none;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:11px">PDF</button>';
-    action += ' <button type="button" class="copy-btn" data-action="copy" data-id="' + esc(quote.id) + '" style="background:#fff;color:#333;border:1px solid #ccc;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:11px">Copy quote</button>';
-    action += ' <button type="button" class="detail-btn" data-action="detail" data-id="' + esc(quote.id) + '" style="background:#fff;color:#333;border:1px solid #ccc;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:11px">Details</button>';
-    if (quote.can_edit) {
-      action += ' <button type="button" class="edit-btn" data-action="edit" data-id="' + esc(quote.id) + '" style="background:#fff;color:#333;border:1px solid #ccc;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:11px">Edit quote</button>';
-    }
+    const taxTitle = (quote.tax_lines || []).map(line => line.name + ' ' + line.rate + '%').join(', ') || (quote.tax_label || '');
+    const names = productNames(quote);
+    const first = names[0] || '-';
+    const extra = names.length > 1 ? '<span class="more-badge" title="' + esc(names.slice(1).join('\n')) + '">+' + (names.length - 1) + ' more</span>' : '';
+    const warn = irregularLines(quote).length ? '<span class="warn-icon" title="' + esc(DRAWING_NOTE) + '" aria-label="' + esc(DRAWING_NOTE) + '">!</span>' : '';
+    const byAdmin = quote.by_admin ? '<span class="by-admin" style="display:inline-block;background:#9f1830;color:#fff;border-radius:8px;padding:1px 6px;font-size:11px;white-space:nowrap">by admin</span>' : '';
+    const id = esc(quote.id);
+    let more = '<button type="button" class="menu-btn" data-action="copy" data-id="' + id + '">Copy quote</button>';
+    if (quote.can_edit) more += '<button type="button" class="edit-btn" data-action="edit" data-id="' + id + '">Edit quote</button>';
     if (CAN_ORDER && !quote.order_id) {
-      if (quote.type === 'size') {
-        action += ' <button type="button" class="order-btn" data-action="order" data-id="' + esc(quote.id) + '" style="background:#fff;color:#C41E3A;border:1px solid #C41E3A;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:11px">Order for production</button>';
-      } else {
-        action += ' <button type="button" disabled style="background:#f5f5f5;color:#999;border:1px solid #ddd;padding:4px 8px;border-radius:4px;font-size:11px">Order for production</button>';
-      }
+      if (quote.type === 'size') more += '<button type="button" class="order-btn" data-action="order" data-id="' + id + '">Order for production</button>';
+      else more += '<button type="button" disabled>Order for production</button>';
     }
-    const drawingNote = irregularLines(quote).length ? '<div class="drawing-note" style="margin-top:6px;color:#9f1239;font-weight:600">' + esc(DRAWING_NOTE) + '</div>' : '';
-    const taxNote = (quote.tax_lines || []).map(line => '<div class="note">' + esc(line.name) + ' ' + esc(line.rate) + '%</div>').join('')
-      || (quote.tax_label ? '<div class="note">' + esc(quote.tax_label) + '</div>' : '');
-    const pieces = glassPieceCount(quote.items).pieces;
-    const byAdmin = quote.by_admin ? ' <span class="by-admin" style="display:inline-block;background:#9f1830;color:#fff;border-radius:8px;padding:1px 6px;font-size:11px;white-space:nowrap">by admin</span>' : '';
-    return '<tr><td>' + esc(quoteNumber(quote)) + '</td><td>' + esc(quote.date) + '</td><td>' + esc(quote.time || '-') + '</td><td>' + esc(quote.user) + byAdmin + '</td><td>' + esc(quote.company || 'ORA') + '</td><td>' + esc(quote.project || '-') + '</td><td>' + esc(productLabel(quote)) + drawingNote + taxNote + '</td><td class="num" id="quote-pcs-' + esc(quote.id) + '">' + esc(pieces) + '</td><td>' + esc(String(quote.currency || '').toUpperCase()) + '</td><td>$' + formatAmount(total) + '</td><td>' + esc(quote.type) + '</td><td>' + status + '</td><td>' + action + '</td></tr>';
+    const when = '<span class="when-date">' + esc(quote.date || '') + '</span>' + (quote.time ? '<span class="when-time">' + esc(quote.time) + '</span>' : '');
+    return '<tr><td>' + esc(quoteNumber(quote)) + '</td>'
+      + '<td class="col-when">' + when + '</td>'
+      + '<td><div class="user-line"><span class="clip user-email" title="' + esc(quote.user || '') + '">' + esc(quote.user || '') + '</span>' + byAdmin + '</div></td>'
+      + '<td><span class="clip" title="' + esc(quote.company || 'ORA') + '">' + esc(quote.company || 'ORA') + '</span></td>'
+      + '<td><span class="clip" title="' + esc(quote.project || '-') + '">' + esc(quote.project || '-') + '</span></td>'
+      + '<td><div class="product-line"><span class="clip" title="' + esc(first) + '">' + esc(first) + '</span>' + extra + warn + '</div></td>'
+      + '<td class="num" id="quote-pcs-' + id + '">' + esc(piecesText(quote)) + '</td>'
+      + '<td>' + esc(String(quote.currency || '').toUpperCase()) + '</td>'
+      + '<td class="num" title="' + esc(taxTitle) + '">$' + formatAmount(total) + '</td>'
+      + '<td>' + esc(quote.type) + '</td>'
+      + '<td>' + statusCell(quote) + '</td>'
+      + '<td><div class="row-actions"><button type="button" data-id="' + id + '" class="pdf-btn">PDF</button>'
+      + '<a class="detail-btn" href="/quote-history/' + id + '" target="_blank" rel="noopener">Details</a>'
+      + '<details class="more-actions"><summary aria-label="More actions">⋯</summary><div class="more-menu">' + more + '</div></details>'
+      + '</div></td></tr>';
   }).join('');
 }
 function fillUsers(rows) {
@@ -479,142 +539,6 @@ if (sortTotal) {
 }
 const sortSelect = document.getElementById('filter-sort');
 if (sortSelect) sortSelect.addEventListener('change', applyFilters);
-function showQuoteDetail(quote) {
-  const box = document.getElementById('quote-detail');
-  if (!box || !quote) return;
-  let glassNumber = 0;
-  const lines = (quote.items || []).map(item => {
-    const charge = item.kind === 'irregular_surcharge' || item.kind === 'dwg_creation';
-    const number = charge ? '' : ++glassNumber;
-    const file = item.source_filename ? '<br><span class="note">' + esc(item.source_filename) + '</span>' : '';
-    const sizeMatch = String(item.size_label || '').match(/^(.*) in \((.*) mm\)$/);
-    const size = sizeMatch ? '<br><span class="size-imperial">' + esc(sizeMatch[1] + ' in') + '</span><span class="size-metric">' + esc(sizeMatch[2] + ' mm') + '</span>' : (item.size_label ? '<br><span class="note">' + esc(item.size_label) + '</span>' : '');
-    return '<tr><td>' + esc(number) + '</td><td>' + esc(item.name) + (item.remarks ? '<br><span class="note">' + esc(item.remarks) + '</span>' : '') + size + file + '</td><td>' + esc(item.floor || item.mark || '') + '</td><td>' + esc(item.pcs) + '</td><td>$' + formatAmount(item.total || item.price || 0) + '</td></tr>';
-  }).join('');
-  const extras = (quote.extra_charges || []).map(charge => '<li>' + esc(charge.label) + ' $' + formatAmount(charge.amount || 0) + '</li>').join('');
-  const tax = (quote.tax_lines || []).length
-    ? (quote.tax_lines || []).map(line => '<p class="note">' + esc(line.name) + ' ' + esc(line.rate) + '%: $' + formatAmount(line.amount || 0) + '</p>').join('')
-    : (quote.tax_label ? '<p class="note">Tax: ' + esc(quote.tax_label) + '</p>' : '');
-  {% if show_fx_rate %}
-  const rateNote = quote.fx_rate ? '<p class="note">USD/CAD ' + esc(quote.fx_rate) + '</p>' : '';
-  {% else %}
-  const rateNote = '';
-  {% endif %}
-  const edits = (quote.revisions || []).map(rev => '<li>Revision ' + esc(rev.number) + ' · ' + esc(rev.user) + ' · ' + esc(rev.at) + (rev.note ? ' · ' + esc(rev.note) : '') + '</li>').join('');
-  const editNote = quote.edited_at ? '<p class="note" id="quote-edited">Edited ' + esc(quote.edited_at) + ' by ' + esc(quote.edited_by || '') + '</p>' : '';
-  const editLink = quote.can_edit ? '<p><a href="/quotes?edit=' + encodeURIComponent(quote.id) + '">Edit quote</a></p>' : '';
-  const acting = quote.acting_label ? '<p class="note" id="acting-label">' + esc(quote.acting_label) + '</p>' : '';
-  box.innerHTML = '<h3 style="margin:16px 0 8px;color:#333">Quote #' + esc(quoteNumber(quote)) + '</h3>'
-    + acting
-    + editNote
-    + editLink
-    + (edits ? '<div class="log" id="quote-revisions"><h3 style="color:#333;font-size:14px">Revision history</h3><ul>' + edits + '</ul></div>' : '')
-    + tax
-    + (quote.source ? '<p class="note">Source: ' + esc(quote.source) + '</p>' : '')
-    + (quote.po ? '<p class="note">PO / reference: ' + esc(quote.po) + '</p>' : '')
-    + (quote.reference_date ? '<p class="note">Reference date: ' + esc(quote.reference_date) + '</p>' : '')
-    + (quote.has_source_pdf ? '<p class="note"><a href="/api/quotes/' + encodeURIComponent(quote.id) + '/source-pdf">Original ORGADATA GLASS ORDER PDF</a></p>' : '')
-    + (quote.notes ? '<p class="help">' + esc(quote.notes) + '</p>' : '')
-    + (quote.job_address ? '<p class="note">Job address<br>' + esc(quote.job_address).replace(/\n/g, '<br>') + '</p>' : '')
-    + rateNote
-    + '<p class="note" id="quote-piece-summary">' + pieceSummary(quote.items) + '</p>'
-    + '<table><thead><tr><th>#</th><th>Line</th><th>Floor</th><th>Qty</th><th>Amount</th></tr></thead><tbody>' + lines + '</tbody></table>'
-    + appendImportMarkup(quote)
-    + (Number(quote.additional_discount_amount) ? '<p style="margin-top:8px;font-weight:600">Additional discount (' + esc(quote.additional_discount_percent) + '%)  -$' + formatAmount(quote.additional_discount_amount) + '</p>' : '')
-    + (typeof internalPriceNote === 'function' ? internalPriceNote(quote) : '')
-    + (extras ? '<p class="help">Extras</p><ul>' + extras + '</ul>' : '')
-    + '<p style="margin-top:10px"><button type="button" class="copy-btn" data-action="copy" data-id="' + esc(quote.id) + '" style="background:#C41E3A;color:white;border:none;padding:8px 14px;border-radius:4px;cursor:pointer">Copy quote</button></p>';
-  box.scrollIntoView({block: 'nearest'});
-  bindAppendImport(quote, function (payload) {
-    const index = catalog.findIndex(item => String(item.id) === String(payload.quote.id));
-    if (index >= 0) catalog[index] = payload.quote;
-    else catalog.push(payload.quote);
-    showQuoteDetail(payload.quote);
-  });
-}
-function appendImportMarkup(quote) {
-  if (!quote || !quote.import_kind) return '';
-  if (quote.append_blocked) return '<p class="note" id="append-blocked">' + esc(quote.append_blocked) + '</p>';
-  if (!quote.can_append_file) return '';
-  const accept = quote.import_kind === 'orgadata' ? 'application/pdf,.pdf' : '.pdf,.xlsx,.xls,.csv,application/pdf';
-  return '<div class="actions" id="append-import" style="margin-top:12px"><input type="file" id="append-file" accept="' + accept + '" aria-label="Another order file"> <button type="button" class="btn" id="append-import-btn">Import another file</button></div><p class="note" id="append-import-message"></p><div id="append-review"></div>';
-}
-function productOptions(names, selected) {
-  return '<option value=""></option>' + (names || []).map(name => '<option value="' + esc(name) + '"' + (name === selected ? ' selected' : '') + '>' + esc(name) + '</option>').join('');
-}
-function bindAppendImport(quote, onSaved) {
-  const button = document.getElementById('append-import-btn');
-  if (!button || !quote) return;
-  const note = document.getElementById('append-import-message');
-  function say(text) { if (note) note.textContent = text || ''; }
-  async function send(body, json) {
-    const res = await fetch('/api/quotes/' + encodeURIComponent(quote.id) + '/import-file', json ? {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
-    } : {method: 'POST', body: body});
-    const payload = await res.json().catch(() => ({}));
-    if (!res.ok) { say(payload.error || 'The file was not added.'); return; }
-    if (payload.needs_review) { renderAppendReview(quote, payload, send, say); return; }
-    say('Added ' + (payload.added || 0) + ' lines.');
-    if (payload.quote) onSaved(payload);
-  }
-  button.addEventListener('click', () => {
-    const file = document.getElementById('append-file').files[0];
-    if (!file) { say('Choose a file.'); return; }
-    const body = new FormData();
-    body.append('file', file);
-    send(body, false);
-  });
-}
-function renderAppendReview(quote, data, send, say) {
-  const box = document.getElementById('append-review');
-  if (!box) return;
-  if (data.import_kind === 'orgadata') {
-    const blocks = (data.blocks || []).map((block, index) => {
-      const lites = (block.lites || []).map((lite, liteIndex) => '<label class="note">' + esc(lite.source || 'Glass') + '<select data-lite="' + liteIndex + '">' + productOptions(data.glass, lite.product) + '</select> <select data-temper="' + liteIndex + '"><option value="yes"' + (lite.temper === 'yes' ? ' selected' : '') + '>Tempered</option><option value="n/a"' + (lite.temper !== 'yes' ? ' selected' : '') + '>Not tempered</option></select></label>').join('');
-      const spacers = (block.spacers || []).map((spacer, spacerIndex) => '<label class="note">Spacer ' + esc(spacer.gap_mm || '') + '<select data-spacer="' + spacerIndex + '">' + productOptions(data.spacers, spacer.product) + '</select></label>').join('');
-      return '<div data-append-block="' + index + '"><p><strong>' + esc(block.name || 'Glass') + '</strong></p>' + lites + spacers + '</div>';
-    }).join('');
-    box.innerHTML = '<p class="note">' + esc(data.error || 'Match the glass and spacer, then add the lines.') + '</p>' + blocks + '<button type="button" class="btn" id="append-confirm">Add these lines</button>';
-    document.getElementById('append-confirm').addEventListener('click', () => {
-      const blocks = [];
-      box.querySelectorAll('[data-append-block]').forEach(section => {
-        const lites = [];
-        section.querySelectorAll('[data-lite]').forEach(select => {
-          const temper = section.querySelector('[data-temper="' + select.getAttribute('data-lite') + '"]');
-          lites.push({product: select.value, temper: temper ? temper.value : 'n/a'});
-        });
-        const spacers = [];
-        section.querySelectorAll('[data-spacer]').forEach(select => spacers.push({product: select.value}));
-        blocks.push({lites: lites, spacers: spacers});
-      });
-      send({import_id: data.import_id, blocks: blocks, remember: true}, true);
-    });
-    return;
-  }
-  if (data.status === 'choose_template') {
-    const options = (data.templates || []).map(row => '<option value="' + esc(row.id) + '">' + esc(row.name) + '</option>').join('');
-    box.innerHTML = '<label class="note">Template <select id="append-template">' + options + '</select></label> <button type="button" class="btn" id="append-confirm">Read with this template</button>';
-    document.getElementById('append-confirm').addEventListener('click', () => {
-      send({import_id: data.import_id, template_id: Number(document.getElementById('append-template').value)}, true);
-    });
-    return;
-  }
-  const glass = (data.unmatched_glass || []).map(name => '<label class="note">' + esc(name) + '<select data-map="glass" data-raw="' + esc(name) + '">' + productOptions(data.glass, '') + '</select></label>').join('');
-  const spacer = (data.unmatched_spacer || []).map(name => '<label class="note">' + esc(name) + '<select data-map="spacer" data-raw="' + esc(name) + '">' + productOptions(data.spacers, '') + '</select></label>').join('');
-  box.innerHTML = '<p class="note">' + esc(data.error || 'Match each name, then add the lines.') + '</p>' + glass + spacer + '<button type="button" class="btn" id="append-confirm">Add these lines</button>';
-  document.getElementById('append-confirm').addEventListener('click', () => {
-    const glassMap = {};
-    const spacerMap = {};
-    let missing = false;
-    box.querySelectorAll('select[data-map]').forEach(select => {
-      if (!select.value) missing = true;
-      const bucket = select.getAttribute('data-map') === 'spacer' ? spacerMap : glassMap;
-      bucket[select.getAttribute('data-raw')] = select.value;
-    });
-    if (missing) { say('Choose a product for every name.'); return; }
-    send({import_id: data.import_id, glass: glassMap, spacer: spacerMap, remember: true}, true);
-  });
-}
 async function copyQuote(id) {
   const res = await fetch('/api/quotes/' + encodeURIComponent(id) + '/copy', {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'
@@ -623,15 +547,16 @@ async function copyQuote(id) {
   if (!res.ok) { alert(body.error || 'Could not copy the quote'); return; }
   window.location = '/quotes?draft=' + encodeURIComponent(body.id);
 }
+document.addEventListener('click', (event) => {
+  document.querySelectorAll('.more-actions[open]').forEach(menu => {
+    if (!menu.contains(event.target)) menu.removeAttribute('open');
+  });
+});
 document.getElementById('quote-list').addEventListener('click', async (event) => {
   const button = event.target.closest('button');
   if (!button) return;
   if (button.dataset.action === 'copy') {
     copyQuote(button.getAttribute('data-id'));
-    return;
-  }
-  if (button.dataset.action === 'detail') {
-    showQuoteDetail(catalog.find(item => String(item.id) === String(button.getAttribute('data-id'))));
     return;
   }
   if (button.dataset.action === 'edit') {
@@ -667,11 +592,6 @@ document.getElementById('quote-list').addEventListener('click', async (event) =>
 });
 const orderCustomer = document.getElementById('order-customer');
 if (orderCustomer) orderCustomer.addEventListener('change', syncOrderFields);
-const quoteDetail = document.getElementById('quote-detail');
-if (quoteDetail) quoteDetail.addEventListener('click', (event) => {
-  const button = event.target.closest('[data-action="copy"]');
-  if (button) copyQuote(button.getAttribute('data-id'));
-});
 const orderForm = document.getElementById('order-form');
 if (orderForm) orderForm.addEventListener('submit', submitOrder);
 const customerDrawingForm = document.getElementById('customer-drawing-form');
@@ -703,14 +623,5 @@ const orderCancel = document.getElementById('order-cancel');
 if (orderCancel) orderCancel.addEventListener('click', closeOrderDialog);
 loadCatalog();
 </script>
-{% if staff_tools %}
-<script>
-function internalPriceNote(quote) {
-  const pct = Number(quote.price_addon_percent || 0);
-  if (!pct) return '';
-  return '<p class="note">Add-on % used on this quote: ' + pct + '</p>';
-}
-</script>
-{% endif %}
 </body>
 </html>
