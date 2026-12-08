@@ -6,6 +6,8 @@ import os
 import re
 import tempfile
 import threading
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 logger = logging.getLogger('ora_glass.storage')
 
@@ -249,6 +251,62 @@ def _ensure_quote_numbers(quotes):
     return changed
 
 
+VANCOUVER = ZoneInfo('America/Vancouver')
+
+
+def quote_created_stamp(now=None):
+    """Quote history date and time, both on the America/Vancouver clock."""
+    moment = now or datetime.now(VANCOUVER)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=VANCOUVER)
+    else:
+        moment = moment.astimezone(VANCOUVER)
+    return {
+        'date': moment.date().isoformat(),
+        'time': moment.strftime('%H:%M'),
+        'date_zone': 'America/Vancouver',
+    }
+
+
+def _vancouver_clock_on(day, hour, minute):
+    return datetime(day.year, day.month, day.day, hour, minute, tzinfo=VANCOUVER)
+
+
+def correct_quote_clock(quote):
+    """Repair a quote whose date is the UTC day and whose time is Vancouver.
+
+    date.today() on the UTC server and a Vancouver clock were stored separately.
+    An evening quote then showed the next morning's date with that evening time,
+    which sorts it into the future. Run once; date_zone marks it done.
+    """
+    if not isinstance(quote, dict) or quote.get('date_zone') == 'America/Vancouver':
+        return False
+    raw_date = str(quote.get('date') or '').strip()
+    raw_time = str(quote.get('time') or '').strip()
+    quote['date_zone'] = 'America/Vancouver'
+    match = re.fullmatch(r'(\d{1,2}):(\d{2})', raw_time)
+    day_match = re.fullmatch(r'(\d{4})-(\d{2})-(\d{2})', raw_date)
+    if not match or not day_match or int(match.group(1)) > 23 or int(match.group(2)) > 59:
+        return True
+    hour, minute = int(match.group(1)), int(match.group(2))
+    stored = datetime(int(day_match.group(1)), int(day_match.group(2)), int(day_match.group(3))).date()
+    same_day = _vancouver_clock_on(stored, hour, minute).astimezone(timezone.utc).date()
+    previous = stored - timedelta(days=1)
+    previous_day = _vancouver_clock_on(previous, hour, minute).astimezone(timezone.utc).date()
+    if same_day != stored and previous_day == stored:
+        quote['date'] = previous.isoformat()
+    quote['time'] = f'{hour:02d}:{minute:02d}'
+    return True
+
+
+def _correct_quote_clocks(quotes):
+    changed = False
+    for quote in quotes or []:
+        if correct_quote_clock(quote):
+            changed = True
+    return changed
+
+
 def load_quotes(legacy_dir=None):
     path = quotes_path()
     with lock_for(path):
@@ -263,7 +321,7 @@ def load_quotes(legacy_dir=None):
             quotes = data if isinstance(data, list) else []
             atomic_write_json(path, quotes)
             logger.info('Migrated %s quotes from %s to %s', len(quotes), legacy, path)
-        if _ensure_quote_numbers(quotes):
+        if _ensure_quote_numbers(quotes) or _correct_quote_clocks(quotes):
             atomic_write_json(path, quotes)
         return quotes
 

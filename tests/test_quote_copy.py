@@ -57,7 +57,10 @@ def test_copy_is_a_new_draft_at_current_prices_and_the_original_stays(client):
     fresh = next(row for row in load_quotes() if row['id'] == body['id'])
     untouched = next(row for row in load_quotes() if row['id'] == original['id'])
     assert fresh['status'] == 'draft'
-    assert fresh['date'] == date.today().isoformat()
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    assert fresh['date'] == datetime.now(ZoneInfo('America/Vancouver')).date().isoformat()
+    assert fresh['date_zone'] == 'America/Vancouver'
     assert fresh.get('order_id') is None
     assert fresh['customer_id'] is None
     assert fresh['company'] == untouched['company']

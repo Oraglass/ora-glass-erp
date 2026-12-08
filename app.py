@@ -154,6 +154,7 @@ from storage import (
     load_payments,
     load_punches,
     load_quotes,
+    quote_created_stamp,
     quote_display_number,
     load_tiers,
     load_users,
@@ -5048,7 +5049,6 @@ def save_quote():
         existing['fx_rate'] = fx_rate
         existing['type'] = quote_type
         existing['tier'] = tier
-        existing['time'] = datetime.now(ZoneInfo('America/Los_Angeles')).strftime('%H:%M')
         existing['updated_by'] = user.get('email') or ''
         if 'notes' in data or 'remarks' in data:
             existing['notes'] = strip_copy_history(clean_text(data.get('notes') or data.get('remarks'), 2000))
@@ -5068,8 +5068,7 @@ def save_quote():
             return json_error('Not found', 404)
         return jsonify({'success': True, 'id': saved['id']})
     quote = {
-        'date': date.today().isoformat(),
-        'time': datetime.now(ZoneInfo('America/Los_Angeles')).strftime('%H:%M'),
+        **quote_created_stamp(),
         'user': user.get('email'),
         'company': company,
         'customer_id': customer_id,
@@ -5332,8 +5331,7 @@ def copy_quote(quote_id):
     owner = customers.get(customer_id or '')
     ship = source.get('ship_province') or ''
     copied = {
-        'date': date.today().isoformat(),
-        'time': datetime.now(ZoneInfo('America/Los_Angeles')).strftime('%H:%M'),
+        **quote_created_stamp(),
         'user': user.get('email'),
         'company': company,
         'customer_id': customer_id,
@@ -6158,8 +6156,7 @@ def quote_from_import(import_id):
         company = record.get('company') or 'ORA'
         customer_id = record.get('customer_id')
     quote = {
-        'date': date.today().isoformat(),
-        'time': datetime.now(ZoneInfo('America/Los_Angeles')).strftime('%H:%M'),
+        **quote_created_stamp(),
         'user': user.get('email'),
         'company': company,
         'customer_id': customer_id,
@@ -6831,8 +6828,7 @@ def quote_from_orgadata(import_id):
     notes = f'Person in Charge: {contact}' if contact else ''
     discount, addon = _saved_or_company_terms(None, customer)
     quote = {
-        'date': date.today().isoformat(),
-        'time': datetime.now(ZoneInfo('America/Los_Angeles')).strftime('%H:%M'),
+        **quote_created_stamp(),
         'user': user.get('email'),
         'company': (customer or {}).get('name') or record.get('company') or '',
         'customer_id': preview['customer_id'],
