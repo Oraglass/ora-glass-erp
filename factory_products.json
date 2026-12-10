@@ -1,0 +1,1332 @@
+[
+ {
+  "id": 36,
+  "code": "T4Solarban60 VT+12SuperSpacer with Argon(Polysulfide)+T4SolarCoat+12SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "36 - 4mmSolarban60 VT Tempered +12mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered +12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 37,
+  "code": "T4Solarban60 VT+12SuperSpacer with Argon(Polysulfide)+T4Sandblast+12SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "36 - 4mmSolarban60 VT Tempered +12mmSuperSpacer with Argon(Polysulfide)+4mmSandblast Tempered +12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 38,
+  "code": "T4Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T4SolarCoat+14SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "42 - 4mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 39,
+  "code": "T5Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T4SolarCoat+14SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "43 - 5mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 44,
+  "code": "T5Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T6SolarCoat+14SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "47 - 5mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat Tempered +14mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 45,
+  "code": "T5Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T4SolarCoat+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "47 - 5mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 46,
+  "code": "T10Clear Glass+14SuperSpacer with Argon(Polysulfide)+T5Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T8Clear Glass",
+  "name": "53 - 10mmClear Glass Tempered +14mmSuperSpacer with Argon(Polysulfide)+5mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+8mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 47,
+  "code": "T10Clear Glass+14SuperSpacer with Argon(Silicone)+T5Solarban60 VT+16SuperSpacer with Argon(Silicone)+T8Clear Glass",
+  "name": "53 - 10mmClear Glass Tempered +14mmSuperSpacer with Argon(Silicone)+5mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Silicone)+8mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 48,
+  "code": "T4Solarban60 VT+18SuperSpacer with Argon(Polysulfide)+T4Solarban60 VT+18SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "48 - 4mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)+4mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 51,
+  "code": "T5Solarban60 VT+18SuperSpacer with Argon(Polysulfide)+T6SolarCoat+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "51 - 5mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 65,
+  "code": "T4Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T4Sandblast+14SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "42 - 4mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmSandblast Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 67,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T4SolarCoat+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 68,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Silicone)+T4SolarCoat+16SuperSpacer with Argon(Silicone)+T6Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Silicone)+4mmSolarCoat Tempered +16mmSuperSpacer with Argon(Silicone)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 69,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass+14SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered +14mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 74,
+  "code": "T6Solarban60 VT+14SuperSpacer with Argon(Polysulfide)+T4SolarCoat+14SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "42 - 6mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 75,
+  "code": "T6Solarban60 VT+14SuperSpacer with Argon(Polysulfide)+T4SolarCoat+12SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "42 - 6mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered +12mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 77,
+  "code": "T8Clear Glass+16SuperSpacer with Argon(Polysulfide)+T6Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "52 - 8mmClear Glass Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 83,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T6SolarCoat+14SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat Tempered +14mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 92,
+  "code": "T10Clear Glass+14SuperSpacer with Argon(Polysulfide)+T6Solarban60 VT+14SuperSpacer with Argon(Polysulfide)+T8Clear Glass",
+  "name": "52 - 10mmClear Glass Tempered +14mmSuperSpacer with Argon(Polysulfide)+6mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Polysulfide)+8mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 93,
+  "code": "T10Clear Glass+14SuperSpacer with Argon(Silicone)+T6Solarban60 VT+14SuperSpacer with Argon(Silicone)+T8Clear Glass",
+  "name": "52 - 10mmClear Glass Tempered +14mmSuperSpacer with Argon(Silicone)+6mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Silicone)+8mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 94,
+  "code": "T6Solarban60 VT+12SuperSpacer with Argon(Polysulfide)+T6SolarCoat+12SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "42 - 6mmSolarban60 VT Tempered +12mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat Tempered +12mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 95,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T4Sandblast+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmSandblast Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 97,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Silicone)+T6SolarCoat+14SuperSpacer with Argon(Silicone)+T6Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Silicone)+6mmSolarCoat Tempered +14mmSuperSpacer with Argon(Silicone)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 100,
+  "code": "T4Solarban60 VT+18SuperSpacer with Argon(Polysulfide)+T4SolarCoat+18SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "48 - 4mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered +18mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 102,
+  "code": "T8Clear Glass+16SuperSpacer with Argon(Silicone)+T6Solarban60 VT+16SuperSpacer with Argon(Silicone)+T6Clear Glass",
+  "name": "52 - 8mmClear Glass Tempered +16mmSuperSpacer with Argon(Silicone)+6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Silicone)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 103,
+  "code": "T6Clear Glass+18SuperSpacer with Argon(Polysulfide)+T6Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "52 - 6mmClear Glass Tempered +18mmSuperSpacer with Argon(Polysulfide)+6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 104,
+  "code": "T6Clear Glass+18SuperSpacer with Argon(Silicone)+T6Solarban60 VT+16SuperSpacer with Argon(Silicone)+T6Clear Glass",
+  "name": "52 - 6mmClear Glass Tempered +18mmSuperSpacer with Argon(Silicone)+6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Silicone)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 109,
+  "code": "T6Solarban60 VT+16Technoform with Argon(Polysulfide)+T4SolarCoat+16Technoform with Argon(Polysulfide)+T6Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +16mmTechnoform with Argon(Polysulfide)+4mmSolarCoat Tempered +16mmTechnoform with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 125,
+  "code": "T6Solarban60 VT+18SuperSpacer with Argon(Polysulfide)+T6SolarCoat+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "52 - 6mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 126,
+  "code": "T6Solarban60 VT+18SuperSpacer with Argon(Silicone)+T6SolarCoat+16SuperSpacer with Argon(Silicone)+T6Clear Glass",
+  "name": "52 - 6mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Silicone)+6mmSolarCoat Tempered +16mmSuperSpacer with Argon(Silicone)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 127,
+  "code": "T6Solarban60 VT+14SuperSpacer with Argon(Silicone)+T6SolarCoat+14SuperSpacer with Argon(Silicone)+T8Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Silicone)+6mmSolarCoat Tempered +14mmSuperSpacer with Argon(Silicone)+8mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 128,
+  "code": "T6Solarban60 VT+14SuperSpacer with Argon(Polysulfide)+T6SolarCoat+14SuperSpacer with Argon(Polysulfide)+T8Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat Tempered +14mmSuperSpacer with Argon(Polysulfide)+8mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 129,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Silicone)+T6SolarCoat+16SuperSpacer with Argon(Silicone)+T8Clear Glass",
+  "name": "52 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Silicone)+6mmSolarCoat Tempered +16mmSuperSpacer with Argon(Silicone)+8mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 130,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T6SolarCoat+16SuperSpacer with Argon(Polysulfide)+T8Clear Glass",
+  "name": "52 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat Tempered +16mmSuperSpacer with Argon(Polysulfide)+8mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 132,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T4Clear Glass+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 133,
+  "code": "T6Solarban60 VT+18SuperSpacer with Argon(Polysulfide)+T6Clear Glass+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "52 - 6mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 138,
+  "code": "T6Solarban60 VT+12SuperSpacer with Argon(Polysulfide)+T4Sandblast+12SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "38 - 6mmSolarban60 VT Tempered +12mmSuperSpacer with Argon(Polysulfide)+4mmSandblast Tempered +12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 139,
+  "code": "T6Solarban60 VT+12SuperSpacer with Argon(Polysulfide)+T4SolarCoat+12SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "38 - 6mmSolarban60 VT Tempered +12mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered +12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 141,
+  "code": "T4Solarban60 VT+14SuperSpacer with Argon(Polysulfide)+T4Sandblast+12SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "38 - 4mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmSandblast Tempered +12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 142,
+  "code": "T4Solarban60 VT+14SuperSpacer with Argon(Polysulfide)+T4SolarCoat+12SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "38 - 4mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered +12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 143,
+  "code": "T6Solarban60 VT+24SuperSpacer with Argon(Silicone)+T6SolarCoat+24SuperSpacer with Argon(Silicone)+T6Clear Glass",
+  "name": "66 - 6mmSolarban60 VT Tempered +24mmSuperSpacer with Argon(Silicone)+6mmSolarCoat Tempered +24mmSuperSpacer with Argon(Silicone)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 144,
+  "code": "T6Solarban60 VT+24SuperSpacer with Argon(Polysulfide)+T6SolarCoat+24SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "66 - 6mmSolarban60 VT Tempered +24mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat Tempered +24mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 145,
+  "code": "T6Solarban60 VT+18SuperSpacer with Argon(Polysulfide)+T4SolarCoat+18SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "52 - 6mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered +18mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 146,
+  "code": "T6Solarban60 VT+18SuperSpacer with Argon(Silicone)+T4SolarCoat+18SuperSpacer with Argon(Silicone)+T6Clear Glass",
+  "name": "52 - 6mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Silicone)+4mmSolarCoat Tempered +18mmSuperSpacer with Argon(Silicone)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 181,
+  "code": "T4Clear Glass+16SuperSpacer with Argon(Polysulfide)+T4Clear Glass+16SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "44 - 4mmClear Glass Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 190,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T6SolarCoat+16SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 191,
+  "code": "T6LoE Q-270+18SuperSpacer with Argon(Polysulfide)+T4LoE Q-180+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "50 - 6mmLoE Q-270 Tempered +18mmSuperSpacer with Argon(Polysulfide)+4mmLoE Q-180 Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 192,
+  "code": "T6LoE Q-270+16SuperSpacer with Argon(Polysulfide)+T6LoE Q-180+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "50 - 6mmLoE Q-270 Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmLoE Q-180 Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 203,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T6Solarban60 VT+14SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 204,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T4Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 212,
+  "code": "T4Solarban60 VT+18SuperSpacer with Argon(Polysulfide)+T4Sandblast+18SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "48 - 4mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)+4mmSandblast Tempered +18mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 213,
+  "code": "T4Solarban60 VT+18SuperSpacer with Argon(Polysulfide)+T4Clear Glass+18SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "48 - 4mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered +18mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 214,
+  "code": "T6Solarban60 VT+14SuperSpacer with Argon(Silicone)+T6Clear Glass+14SuperSpacer with Argon(Silicone)+T8Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Silicone)+6mmClear Glass Tempered +14mmSuperSpacer with Argon(Silicone)+8mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 215,
+  "code": "T4Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T4Clear Glass+14SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "42 - 4mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 219,
+  "code": "T6Solarban60 VT+18SuperSpacer with Argon(Silicone)+T4SolarCoat+16SuperSpacer with Argon(Silicone)+T4Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Silicone)+4mmSolarCoat Tempered +16mmSuperSpacer with Argon(Silicone)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 220,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Silicone)+T8SolarCoat+14SuperSpacer with Argon(Silicone)+T8Clear Glass",
+  "name": "52 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Silicone)+8mmSolarCoat Tempered +14mmSuperSpacer with Argon(Silicone)+8mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 221,
+  "code": "T6Solarban60 VT+18SuperSpacer with Argon(Polysulfide)+T4SolarCoat+16SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 222,
+  "code": "T6Solarban60 VT+14SuperSpacer with Argon(Polysulfide)+T8SolarCoat+14SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Polysulfide)+8mmSolarCoat Tempered +14mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 226,
+  "code": "T4LoE Q-270+16SuperSpacer with Argon(Polysulfide)+T4Clear Glass+14SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "42- 4mmLoE Q-270 Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 227,
+  "code": "T6SolarCoat+14SuperSpacer with Argon(Polysulfide)+T6Clear Glass+14SuperSpacer with Argon(Polysulfide)+T6SolarCoat",
+  "name": "46 - 6mmSolarCoat Tempered +14mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 228,
+  "code": "T6Solarban60 VT+18SuperSpacer with Argon(Polysulfide)+T4Clear Glass+16SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 229,
+  "code": "T6Solarban60 VT+16Technoform with Argon(Polysulfide)+T6Clear Glass+14Technoform with Argon(Polysulfide)+T6Clear Glass",
+  "name": "48 - 6mmSolarban60 VT Tempered +16mmTechnoform with Argon(Polysulfide)+6mmClear Glass Tempered +14mmTechnoform with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0508",
+  "class": "Tempered triple IGU"
+ },
+ {
+  "id": 5,
+  "code": "6Clear Glass+16Technoform with Argon(Polysulfide)+6Clear Glass",
+  "name": "28 - 6mmClear Glass+16mmTechnoform with Argon(Polysulfide)+6mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 6,
+  "code": "6Clear Glass+16SuperSpacer with Argon(Polysulfide)+6Clear Glass",
+  "name": "28 - 6mmClear Glass+16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 12,
+  "code": "4Solarban60+20SuperSpacer with Argon(Polysulfide)+4SolarCoat",
+  "name": "28 - 4mmSolarban60+20mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 13,
+  "code": "4Solarban60+20SuperSpacer with Argon(Polysulfide)+4Sandblast",
+  "name": "28 - 4mmSolarban60+20mmSuperSpacer with Argon(Polysulfide)+4mmSandblast",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 14,
+  "code": "4Solarban60+26Technoform with Argon(Polysulfide)+4SolarCoat",
+  "name": "34 - 4mmSolarban60+26mmTechnoform with Argon(Polysulfide)+4mmSolarCoat",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 17,
+  "code": "4Solarban60+24Technoform with Argon(Polysulfide)+6SolarCoat",
+  "name": "34 - 4mmSolarban60+24mmTechnoform with Argon(Polysulfide)+6mmSolarCoat",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 20,
+  "code": "6Solarban60+18SuperSpacer with Argon(Polysulfide)+4SolarCoat",
+  "name": "28 - 6mmSolarban60+18mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 21,
+  "code": "6Solarban60+24SuperSpacer with Argon(Polysulfide)+4SolarCoat",
+  "name": "34 - 6mmSolarban60+24mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 22,
+  "code": "6Solarban60+18Technoform with Argon(Polysulfide)+4SolarCoat",
+  "name": "28 - 6mmSolarban60+18mmTechnoform with Argon(Polysulfide)+4mmSolarCoat",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 24,
+  "code": "6Solarban60+16SuperSpacer with Argon(Polysulfide)+6Clear Glass",
+  "name": "28 - 6mmSolarban60+16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 41,
+  "code": "4Clear Glass+26Technoform with Argon(Polysulfide)+4SolarCoat",
+  "name": "34 - 4mmClear Glass+26mmTechnoform with Argon(Polysulfide)+4mmSolarCoat",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 42,
+  "code": "6Solarban60+20Technoform with Argon(Polysulfide)+6SolarCoat",
+  "name": "32 - 6mmSolarban60+20mmTechnoform with Argon(Polysulfide)+6mmSolarCoat",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 43,
+  "code": "6Solarban60+20SuperSpacer with Argon(Polysulfide)+6SolarCoat",
+  "name": "32 - 6mmSolarban60+20mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 52,
+  "code": "4Clear Glass+20SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "28 - 4mmClear Glass+20mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 84,
+  "code": "4Solarban60+16SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "24 - 4mmSolarban60+16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 86,
+  "code": "4Solarban60+20SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "28 - 4mmSolarban60+20mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 98,
+  "code": "4Solarban60+16SuperSpacer with Argon(Polysulfide)+4SolarCoat",
+  "name": "24 - 4mmSolarban60+16mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 106,
+  "code": "6Solarban60+18SuperSpacer with Argon(Polysulfide)+4Sandblast",
+  "name": "28 - 6mmSolarban60+18mmSuperSpacer with Argon(Polysulfide)+4mmSandblast",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 110,
+  "code": "6Solarban60+16SuperSpacer with Argon(Polysulfide)+6SolarCoat",
+  "name": "28 - 6mmSolarban60+16mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 134,
+  "code": "4SolarCoat+12SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "20- 4mmSolarCoat+12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 147,
+  "code": "4Solarban60+14SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "22 - 4mmSolarban60+14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 148,
+  "code": "6Solarban60+12SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "22 - 6mmSolarban60+12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 151,
+  "code": "6Solarban60+10SuperSpacer with Argon(Polysulfide)+6Clear Glass",
+  "name": "22 - 6mmSolarban60+10mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 153,
+  "code": "6Solarban60+12SuperSpacer with Argon(Polysulfide)+6Clear Glass",
+  "name": "24 - 6mmSolarban60+12mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 154,
+  "code": "4Solarban60+12SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "20 - 4mmSolarban60+12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 156,
+  "code": "6Solarban70+12SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "22 - 6mmSolarban70+12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 157,
+  "code": "6Solarban70+10SuperSpacer with Argon(Polysulfide)+6Clear Glass",
+  "name": "22 - 6mmSolarban70+10mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 158,
+  "code": "6Solarban70+12SuperSpacer with Argon(Polysulfide)+6Clear Glass",
+  "name": "24 - 6mmSolarban70+12mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 163,
+  "code": "4LoE 270+14SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "22 - 4mmLoE 270+14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 164,
+  "code": "6LoE 270+12SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "22 - 6mmLoE 270+12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 165,
+  "code": "6LoE 270+10SuperSpacer with Argon(Polysulfide)+6Clear Glass",
+  "name": "22 - 6mmLoE 270+10mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 166,
+  "code": "6LoE 270+12SuperSpacer with Argon(Polysulfide)+6Clear Glass",
+  "name": "24 - 6mmLoE 270+12mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 167,
+  "code": "4LoE 270+12SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "20 - 4mmLoE 270+12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 168,
+  "code": "6LoE 366+12SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "22 - 6mmLoE 366+12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 169,
+  "code": "6LoE 366+12SuperSpacer with Argon(Polysulfide)+6Clear Glass",
+  "name": "24 - 6mmLoE 366+12mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 170,
+  "code": "6LoE 366+10SuperSpacer with Argon(Polysulfide)+6Clear Glass",
+  "name": "22 - 6mmLoE 366+10mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 176,
+  "code": "4LoE 366+12SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "20 - 4mmLoE 366+12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 179,
+  "code": "4LoE 366+14SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "22 - 4mmLoE 366+14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 182,
+  "code": "4LoE 270+16SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "24 - 4mmLoE 270+16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 184,
+  "code": "4LoE 270+16SuperSpacer with Argon(Polysulfide)+4Sandblast",
+  "name": "24 - 4mmLoE 270+16mmSuperSpacer with Argon(Polysulfide)+4mmSandblast",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 186,
+  "code": "4Clear Glass+16SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "24 - 4mmClear Glass+16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 194,
+  "code": "6LoE 366+12SuperSpacer with Argon(Silicone)+6Clear Glass",
+  "name": "24 - 6mmLoE 366+12mmSuperSpacer with Argon(Silicone)+6mmClear Glass",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 201,
+  "code": "4LoE 180+16SuperSpacer with Argon(Polysulfide)+4SolarCoat",
+  "name": "24 - 4mmLoE 180+16mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat",
+  "class_id": "0501",
+  "class": "Annealed IGU"
+ },
+ {
+  "id": 199,
+  "code": "4LoE 180+16SuperSpacer with Argon(Polysulfide)+T4SolarCoat",
+  "name": "24 - 4mmLoE 180+16mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered ",
+  "class_id": "0510",
+  "class": "Annealed + Tempered IGU"
+ },
+ {
+  "id": 200,
+  "code": "4LoE 180+16SuperSpacer with Argon(Polysulfide)+T4Sandblast",
+  "name": "24 - 4mmLoE 180+16mmSuperSpacer with Argon(Polysulfide)+4mmSandblast Tempered ",
+  "class_id": "0510",
+  "class": "Annealed + Tempered IGU"
+ },
+ {
+  "id": 207,
+  "code": "4Solarban60+16SuperSpacer with Argon(Polysulfide)+T4SolarCoat",
+  "name": "24 - 4mmSolarban60+16mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered ",
+  "class_id": "0510",
+  "class": "Annealed + Tempered IGU"
+ },
+ {
+  "id": 208,
+  "code": "4Solarban60+16SuperSpacer with Argon(Polysulfide)+T4Sandblast",
+  "name": "24 - 4mmSolarban60+16mmSuperSpacer with Argon(Polysulfide)+4mmSandblast Tempered ",
+  "class_id": "0510",
+  "class": "Annealed + Tempered IGU"
+ },
+ {
+  "id": 210,
+  "code": "6Bronze+12SuperSpacer with Argon(Silicone)+T6LoE Q-366",
+  "name": "24 - 6mmBronze+12mmSuperSpacer with Argon(Silicone)+6mmLoE Q-366 Tempered ",
+  "class_id": "0510",
+  "class": "Annealed + Tempered IGU"
+ },
+ {
+  "id": 27,
+  "code": "4Solarban60+12SuperSpacer with Argon(Polysulfide)+4SolarCoat+12SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "36 - 4mmSolarban60+12mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat+12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0507",
+  "class": "Annealed Triple IGU"
+ },
+ {
+  "id": 30,
+  "code": "6Solarban60+12SuperSpacer with Argon(Polysulfide)+4SolarCoat+12SuperSpacer with Argon(Polysulfide)+6Clear Glass",
+  "name": "40 - 6mmSolarban60+12mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat+12mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass",
+  "class_id": "0507",
+  "class": "Annealed Triple IGU"
+ },
+ {
+  "id": 40,
+  "code": "4Solarban60+16SuperSpacer with Argon(Polysulfide)+4SolarCoat+14SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "42 - 4mmSolarban60+16mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat+14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0507",
+  "class": "Annealed Triple IGU"
+ },
+ {
+  "id": 53,
+  "code": "4Solarban60+12SuperSpacer with Argon(Polysulfide)+4Clear Glass+12SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "36 - 4mmSolarban60+12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass+12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0507",
+  "class": "Annealed Triple IGU"
+ },
+ {
+  "id": 55,
+  "code": "4Solarban60+12SuperSpacer with Argon(Polysulfide)+4Solarban60+12SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "36 - 4mmSolarban60+12mmSuperSpacer with Argon(Polysulfide)+4mmSolarban60+12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0507",
+  "class": "Annealed Triple IGU"
+ },
+ {
+  "id": 56,
+  "code": "4Solarban60+16SuperSpacer with Argon(Polysulfide)+4SolarCoat+16SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "44 - 4mmSolarban60+16mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat+16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0507",
+  "class": "Annealed Triple IGU"
+ },
+ {
+  "id": 80,
+  "code": "4Solarban60+12SuperSpacer with Argon(Polysulfide)+4Sandblast+12SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "36 - 4mmSolarban60+12mmSuperSpacer with Argon(Polysulfide)+4mmSandblast+12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0507",
+  "class": "Annealed Triple IGU"
+ },
+ {
+  "id": 105,
+  "code": "6Solarban60+14SuperSpacer with Argon(Polysulfide)+4SolarCoat+14SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "42 - 6mmSolarban60+14mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat+14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0507",
+  "class": "Annealed Triple IGU"
+ },
+ {
+  "id": 117,
+  "code": "4Solarban60+18SuperSpacer with Argon(Polysulfide)+4SolarCoat+18SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "48 - 4mmSolarban60+18mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat+18mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0507",
+  "class": "Annealed Triple IGU"
+ },
+ {
+  "id": 118,
+  "code": "4Solarban60+18SuperSpacer with Argon(Polysulfide)+4Solarban60+18SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "48 - 4mmSolarban60+18mmSuperSpacer with Argon(Polysulfide)+4mmSolarban60+18mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0507",
+  "class": "Annealed Triple IGU"
+ },
+ {
+  "id": 123,
+  "code": "4Solarban60+12Technoform with Argon(Polysulfide)+4SolarCoat+12Technoform with Argon(Polysulfide)+4Clear Glass",
+  "name": "36 - 4mmSolarban60+12mmTechnoform with Argon(Polysulfide)+4mmSolarCoat+12mmTechnoform with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0507",
+  "class": "Annealed Triple IGU"
+ },
+ {
+  "id": 124,
+  "code": "4Solarban60+12Technoform with Argon(Polysulfide)+4Sandblast+12Technoform with Argon(Polysulfide)+4Clear Glass",
+  "name": "36 - 4mmSolarban60+12mmTechnoform with Argon(Polysulfide)+4mmSandblast+12mmTechnoform with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0507",
+  "class": "Annealed Triple IGU"
+ },
+ {
+  "id": 137,
+  "code": "6Solarban60+12SuperSpacer with Argon(Polysulfide)+4Sandblast+12SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "38 - 6mmSolarban60+12mmSuperSpacer with Argon(Polysulfide)+4mmSandblast+12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0507",
+  "class": "Annealed Triple IGU"
+ },
+ {
+  "id": 140,
+  "code": "6Solarban60+12SuperSpacer with Argon(Polysulfide)+4SolarCoat+12SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "38 - 6mmSolarban60+12mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat+12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0507",
+  "class": "Annealed Triple IGU"
+ },
+ {
+  "id": 180,
+  "code": "4Clear Glass+16SuperSpacer with Argon(Polysulfide)+4Clear Glass+16SuperSpacer with Argon(Polysulfide)+4Clear Glass",
+  "name": "44 - 4mmClear Glass+16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass+16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass",
+  "class_id": "0507",
+  "class": "Annealed Triple IGU"
+ },
+ {
+  "id": 3,
+  "code": "T5Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "27 - 5mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 7,
+  "code": "T6Clear Glass+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "28 - 6mmClear Glass Tempered+16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 8,
+  "code": "T4Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T4Sandblast",
+  "name": "24 - 4mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmSandblast Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 9,
+  "code": "T4Solarban60 VT+20SuperSpacer with Argon(Polysulfide)+T4Sandblast",
+  "name": "28 - 4mmSolarban60 VT Tempered +20mmSuperSpacer with Argon(Polysulfide)+4mmSandblast Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 10,
+  "code": "T5Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T6SolarCoat",
+  "name": "27 - 5mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 25,
+  "code": "T5Solarban60 VT+18SuperSpacer with Argon(Polysulfide)+T4SolarCoat",
+  "name": "27 - 5mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 57,
+  "code": "T4Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T4SolarCoat",
+  "name": "24 - 4mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 58,
+  "code": "T5Solarban60 VT+14SuperSpacer with Argon(Polysulfide)+T4SolarCoat",
+  "name": "23 - 5mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 60,
+  "code": "T4Solarban60 VT+25Technoform with Argon(Polysulfide)+T4SolarCoat",
+  "name": "33 - 4mmSolarban60 VT Tempered +25mmTechnoform with Argon(Polysulfide)+4mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 61,
+  "code": "T5Solarban60 VT+20Technoform with Argon(Polysulfide)+T6SolarCoat",
+  "name": "31 - 5mmSolarban60 VT Tempered +20mmTechnoform with Argon(Polysulfide)+6mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 62,
+  "code": "T5Solarban60 VT+25Technoform with Argon(Polysulfide)+T4SolarCoat",
+  "name": "34 - 5mmSolarban60 VT Tempered +25mmTechnoform with Argon(Polysulfide)+4mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 63,
+  "code": "T4Solarban60 VT+20Technoform with Argon(Polysulfide)+T4Sandblast",
+  "name": "28 - 4mmSolarban60 VT Tempered +20mmTechnoform with Argon(Polysulfide)+4mmSandblast Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 64,
+  "code": "T6Solarban60 VT+14SuperSpacer with Argon(Polysulfide)+T8Clear Glass",
+  "name": "28 - 6mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)+8mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 66,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T6SolarCoat",
+  "name": "28 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 70,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "28 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 71,
+  "code": "T4Solarban60 VT+27Technoform with Argon(Polysulfide)+T4SolarCoat",
+  "name": "35 - 4mmSolarban60 VT Tempered +27mmTechnoform with Argon(Polysulfide)+4mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 72,
+  "code": "T4Solarban60 VT+20SuperSpacer with Argon(Polysulfide)+T4SolarCoat",
+  "name": "28 - 4mmSolarban60 VT Tempered +20mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 73,
+  "code": "T6Solarban60 VT+25Technoform with Argon(Polysulfide)+T4SolarCoat",
+  "name": "35 - 6mmSolarban60 VT Tempered +25mmTechnoform with Argon(Polysulfide)+4mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 76,
+  "code": "T6Solarban60 VT+14SuperSpacer with Argon(Polysulfide)+T4SolarCoat",
+  "name": "24 - 6mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 78,
+  "code": "T6Solarban60 VT+20SuperSpacer with Argon(Polysulfide)+T6SolarCoat",
+  "name": "32 - 6mmSolarban60 VT Tempered +20mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 79,
+  "code": "T6Solarban60 VT+12SuperSpacer with Argon(Polysulfide)+T6SolarCoat",
+  "name": "24 - 6mmSolarban60 VT Tempered +12mmSuperSpacer with Argon(Polysulfide)+6mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 81,
+  "code": "T4Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "24 - 4mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 82,
+  "code": "T4Solarban60 VT+27Technoform with Argon(Polysulfide)+T4Clear Glass",
+  "name": "35 - 4mmSolarban60 VT Tempered +27mmTechnoform with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 85,
+  "code": "T4Solarban60 VT+20SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "28 - 4mmSolarban60 VT Tempered +20mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 96,
+  "code": "T6Solarban60 VT+25Technoform with Argon(Polysulfide)+T4Clear Glass",
+  "name": "35 - 6mmSolarban60 VT Tempered +25mmTechnoform with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 99,
+  "code": "T6Solarban60 VT+18SuperSpacer with Argon(Polysulfide)+T4SolarCoat",
+  "name": "28 - 6mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 101,
+  "code": "T6Solarban60 VT+14SuperSpacer with Argon(Polysulfide)+T8SolarCoat",
+  "name": "28 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+8mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 111,
+  "code": "T6Solarban60 VT+20SuperSpacer with Argon(Polysulfide)+T8SolarCoat",
+  "name": "34 - 6mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)+8mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 112,
+  "code": "T6Solarban60 VT+20SuperSpacer with Argon(Polysulfide)+T8Clear Glass",
+  "name": "34 - 6mmSolarban60 VT Tempered +20mmSuperSpacer with Argon(Polysulfide)+8mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 113,
+  "code": "T8Clear Glass+18SuperSpacer with Argon(Polysulfide)+T8Clear Glass",
+  "name": "34 - 8mmClear Glass Tempered +18mmSuperSpacer with Argon(Polysulfide)+8mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 114,
+  "code": "T6Solarban60 VT+20SuperSpacer with Argon(Silicone)+T8SolarCoat",
+  "name": "34 - 6mmSolarban60 VT Tempered +20mmSuperSpacer with Argon(Silicone)+8mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 115,
+  "code": "T6Solarban60 VT+20SuperSpacer with Argon(Silicone)+T8Clear Glass",
+  "name": "34 - 6mmSolarban60 VT Tempered +20mmSuperSpacer with Argon(Silicone)+8mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 116,
+  "code": "T8Clear Glass+18SuperSpacer with Argon(Silicone)+T8Clear Glass",
+  "name": "34 - 8mmClear Glass Tempered +18mmSuperSpacer with Argon(Silicone)+8mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 119,
+  "code": "T6Solarban60 VT+24SuperSpacer with Argon(Polysulfide)+T4SolarCoat",
+  "name": "34 - 6mmSolarban60 VT Tempered +24mmSuperSpacer with Argon(Polysulfide)+4mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 120,
+  "code": "T6Solarban60 VT+20SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "32 - 6mmSolarban60 VT Tempered +20mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 122,
+  "code": "T6Solarban60 VT+20SuperSpacer with Argon(Polysulfide)+T6Solarban60 VT",
+  "name": "32 - 6mmSolarban60 VT Tempered +24mmSuperSpacer with Argon(Polysulfide)+6mmSolarban60 VT Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 131,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Silicone)+T6Clear Glass",
+  "name": "28 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Silicone)+6mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 135,
+  "code": "T6Solarban60 VT+16SuperSpacer with Argon(Silicone)+T6SolarCoat",
+  "name": "28 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Silicone)+6mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 136,
+  "code": "T6Solarban60 VT+24SuperSpacer with Argon(Silicone)+T8SolarCoat",
+  "name": "38 - 6mmSolarban60 VT Tempered +24mmSuperSpacer with Argon(Silicone)+8mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 149,
+  "code": "T4Solarban60 VT+14SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "22 - 4mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 150,
+  "code": "T6Solarban60 VT+12SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "22 - 6mmSolarban60 VT Tempered +12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 152,
+  "code": "T6Solarban60 VT+12SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "24 - 6mmSolarban60 VT Tempered +12mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 161,
+  "code": "T6Solarban70 VT+12SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "22 - 6mmSolarban70 VT Tempered +12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 162,
+  "code": "T6Solarban70 VT+12SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "24 - 6mmSolarban70 VT Tempered +12mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 171,
+  "code": "T4LoE Q-270+14SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "22 - 4mmLoE Q-270 Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 172,
+  "code": "T6LoE Q-270+12SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "22 - 6mmLoE Q-270 Tempered +12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 173,
+  "code": "T6LoE Q-270+12SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "24 - 6mmLoE Q-270 Tempered +12mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 174,
+  "code": "T6LoE Q-366+12SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "22 - 6mmLoE Q-366 Tempered +12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 175,
+  "code": "T6LoE Q-366+12SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "24 - 6mmLoE Q-366 Tempered +12mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 177,
+  "code": "T4LoE Q-366+12SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "20 - 4mmLoE Q-366 Tempered +12mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 178,
+  "code": "T4LoE Q-366+14SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "22 - 4mmLoE Q-366 Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 183,
+  "code": "T4LoE Q-270+16SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "24 - 4mmLoE Q-270 Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 185,
+  "code": "T4LoE Q-270+16SuperSpacer with Argon(Polysulfide)+T4Sandblast",
+  "name": "24 - 4mmLoE Q-270 Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmSandblast Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 187,
+  "code": "T6LoE Q-270+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "28 - 6mmLoE Q-270 Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 188,
+  "code": "T6LoE Q-366+16SuperSpacer with Argon(Polysulfide)+T6Clear Glass",
+  "name": "28 - 6mmLoE Q-366 Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 193,
+  "code": "T6LoE Q-366+12SuperSpacer with Argon(Silicone)+T6Clear Glass",
+  "name": "24 - 6mmLoE Q-366 Tempered +12mmSuperSpacer with Argon(Silicone)+6mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 198,
+  "code": "T6Bronze+12SuperSpacer with Argon(Silicone)+T6LoE Q-366",
+  "name": "24 - 6mmBronze Tempered +12mmSuperSpacer with Argon(Silicone)+6mmLoE Q-366 Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 202,
+  "code": "T4LoE Q-180+14SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "22 - 4mmLoE Q-180 Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 211,
+  "code": "T4Solarban60 VT+20SuperSpacer with Argon(Polysulfide)+T4Reeded",
+  "name": "28 - 4mmSolarban60 VT Tempered +20mmSuperSpacer with Argon(Polysulfide)+4mmReeded Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 216,
+  "code": "T4Solarban60 VT+24SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "32 - 4mmSolarban60 VT Tempered +24mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 217,
+  "code": "T4Clear Glass+16SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "24 - 4mmClear Glass Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 218,
+  "code": "T6Solarban60 VT+18SuperSpacer with Argon(Silicone)+T4SolarCoat",
+  "name": "28 - 6mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Silicone)+4mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 223,
+  "code": "T6Solarban70 VT+16SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "26 - 6mmSolarban70 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 224,
+  "code": "T4Solarban60 VT+16SuperSpacer with Argon(Polysulfide)+T8SolarCoat",
+  "name": "28 - 4mmSolarban60 VT Tempered +18mmSuperSpacer with Argon(Polysulfide)+8mmSolarCoat Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ },
+ {
+  "id": 225,
+  "code": "T4LoE Q-270+24SuperSpacer with Argon(Polysulfide)+T4Clear Glass",
+  "name": "32 - 4mmLoE Q-270 Tempered +24mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered ",
+  "class_id": "0503",
+  "class": "Tempered IGU"
+ }
+]

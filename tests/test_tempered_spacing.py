@@ -42,16 +42,16 @@ def test_mac_igu_names_match_the_erp_and_excel_uses_the_sheet_text():
     id7 = production.excel_identity({'name': 'stale Tempered + name', 'spec': plain})
     assert double_row['product_id'] == '70'
     assert double_row['product_name'] == (
-        '28 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered'
+        '28 - 6mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered '
     )
     assert triple_row['product_id'] == '74'
     assert triple_row['product_name'] == (
         '42 - 6mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Polysulfide)'
-        '+4mmSolarCoat Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered'
+        '+4mmSolarCoat Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered '
     )
     assert id7['product_id'] == '7'
     assert id7['product_name'] == (
-        '28 - 6mmClear Glass Tempered+16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered'
+        '28 - 6mmClear Glass Tempered+16mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered '
     )
     assert 'Tempered +' not in id7['product_name']
     spaced = production.registry_for_name(double_row['product_name'].replace('Tempered +', 'Tempered+'))

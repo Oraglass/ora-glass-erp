@@ -41,7 +41,9 @@ label.check{display:flex;gap:8px;align-items:center;font-size:14px;margin:8px 0}
 <h2 style="color:#333;margin-bottom:12px">Production settings</h2>
 <nav class="tabs" aria-label="Production settings">
 {% for item in tabs %}
+{% if item.id != 'factory' or is_admin %}
 <a href="{{ url_for('production_settings', tab=item.id) }}" class="{{ 'active' if tab == item.id else '' }}">{{ item.label }}</a>
+{% endif %}
 {% endfor %}
 </nav>
 {% if tab == 'ids' %}
@@ -149,7 +151,7 @@ label.check{display:flex;gap:8px;align-items:center;font-size:14px;margin:8px 0}
 <button class="btn secondary" type="submit">Upload and match</button>
 </form>
 {% elif tab == 'excel' %}
-<p class="note">The production file is one row per glass line. A line with no Product ID is still exported, with the product name filled in, so the production software can create it. Turning off automatic generation leaves the download button on the order.</p>
+<p class="note">The production file is one row per glass line. A line with no Product ID is still exported. Its Product Name follows the factory naming convention, and the New products sheet lists the Product Code and class to create in the production ERP. Turning off automatic generation leaves the download button on the order.</p>
 <form method="post">
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <input type="hidden" name="action" value="excel">
@@ -162,6 +164,57 @@ label.check{display:flex;gap:8px;align-items:center;font-size:14px;margin:8px 0}
 <div class="headers" id="production-headers">
 {% for header in headers %}<span>{{ header }}</span>{% endfor %}
 </div>
+{% elif tab == 'factory' and is_admin %}
+<p class="note">Upload the factory production-ERP .xls export. The sheet must be named 派尔. Product Names are stored exactly, including trailing spaces. Saving updates the list the production Excel uses, without a deploy.</p>
+{% if factory_imports %}
+<ul class="note" id="factory-imports">
+{% for class_name, stamp in factory_imports.items() %}
+<li>{{ class_name }}: last import {{ stamp.at }} by {{ stamp.user }}</li>
+{% endfor %}
+</ul>
+{% endif %}
+{% if factory_preview %}
+<div class="review" id="factory-review">
+<h3 style="color:#333">Check this factory list</h3>
+<p class="note">{{ factory_preview.new|length }} new, {{ factory_preview.changed|length }} names changed, {{ factory_preview.unchanged|length }} unchanged. Nothing is saved until you confirm.</p>
+{% if factory_preview.new %}
+<h4>New</h4>
+<table>
+<thead><tr><th>Product ID</th><th>Class</th><th>Product Name</th></tr></thead>
+<tbody>
+{% for row in factory_preview.new %}
+<tr><td>{{ row.id }}</td><td>{{ row.class }}</td><td class="product-name">{{ row.name }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+{% if factory_preview.changed %}
+<h4>Changed name</h4>
+<table>
+<thead><tr><th>Product ID</th><th>Previous name</th><th>New name</th></tr></thead>
+<tbody>
+{% for row in factory_preview.changed %}
+<tr><td>{{ row.id }}</td><td class="product-name">{{ row.previous_name }}</td><td class="product-name">{{ row.name }}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
+<form method="post">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="action" value="factory_confirm">
+<input type="hidden" name="tab" value="factory">
+<input type="hidden" name="pending" value="{{ factory_token }}">
+<button class="btn" type="submit" id="confirm-factory-upload">Confirm save</button>
+</form>
+</div>
+{% endif %}
+<form method="post" enctype="multipart/form-data" id="factory-upload">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="action" value="factory_upload">
+<input type="hidden" name="tab" value="factory">
+<input type="file" name="factory_list" accept=".xls" multiple required aria-label="Factory product list">
+<button class="btn" type="submit">Upload and review</button>
+</form>
 {% endif %}
 </div></div>
 </body>
