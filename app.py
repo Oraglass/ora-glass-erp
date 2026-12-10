@@ -3969,22 +3969,86 @@ def _production_id_review(list_filter, plan, mode, pending, replace, unmatched):
         settings=production.load_export_settings(),
         headers=production.PRODUCTION_HEADERS,
         review=review,
+        is_admin=False,
+        factory_preview=None,
+        factory_imports=production.factory_imports(),
     )
 
 
 @app.route('/production-settings', methods=['GET', 'POST'])
 def production_settings():
-    _user, response = _production_staff()
+    user, response = _production_staff()
     if response is not None:
         return response
+    is_admin = (user or {}).get('role') == 'admin'
     tab = clean_text(request.values.get('tab') or 'ids', 20)
     if tab not in {item['id'] for item in production.PRODUCTION_TABS}:
         tab = 'ids'
+    if tab == 'factory' and not is_admin:
+        return redirect(url_for('production_settings', tab='ids'))
     list_filter = clean_text(request.values.get('filter') or 'missing', 20)
     if list_filter not in {'missing', 'all'}:
         list_filter = 'missing'
     if request.method == 'POST':
         action = clean_text(request.form.get('action'), 20)
+        if action == 'factory_upload' and is_admin:
+            uploads = request.files.getlist('factory_list')
+            parsed = []
+            try:
+                import tempfile
+                for upload in uploads:
+                    if not upload or not upload.filename:
+                        continue
+                    handle, path = tempfile.mkstemp(suffix='.xls')
+                    os.close(handle)
+                    try:
+                        upload.save(path)
+                        parsed.extend(production.parse_factory_xls(path))
+                    finally:
+                        try:
+                            os.remove(path)
+                        except OSError:
+                            pass
+            except ValueError as exc:
+                flash(str(exc), 'error')
+                return redirect(url_for('production_settings', tab='factory'))
+            if not parsed:
+                flash('Choose one or more factory .xls files.', 'error')
+                return redirect(url_for('production_settings', tab='factory'))
+            preview = production.preview_factory_rows(parsed)
+            token = secrets.token_hex(8)
+            production.save_factory_preview(token, parsed)
+            return render_template(
+                'production_settings.html',
+                tabs=production.PRODUCTION_TABS,
+                tab='factory',
+                rows=[],
+                list_filter=list_filter,
+                seed=production.seed_report(),
+                settings=production.load_export_settings(),
+                headers=production.PRODUCTION_HEADERS,
+                review=None,
+                is_admin=True,
+                factory_preview=preview,
+                factory_token=token,
+                factory_imports=production.factory_imports(),
+            )
+        if action == 'factory_confirm' and is_admin:
+            token = clean_text(request.form.get('pending'), 40)
+            rows = production.load_factory_preview(token)
+            if not rows:
+                flash('That upload review expired. Upload the file again.', 'error')
+                return redirect(url_for('production_settings', tab='factory'))
+            preview = production.preview_factory_rows(rows)
+            production.upsert_factory_rows(rows, (user or {}).get('email') or '')
+            production.drop_pending_upload(token)
+            flash(
+                f"Factory list saved. {len(preview['new'])} new, "
+                f"{len(preview['changed'])} names changed, "
+                f"{len(preview['unchanged'])} unchanged.",
+                'success',
+            )
+            return redirect(url_for('production_settings', tab='factory'))
         if action == 'excel':
             production.save_export_settings(request.form.get('generate_on_confirm') == 'on')
             flash('Production Excel settings saved.', 'success')
@@ -4070,6 +4134,9 @@ def production_settings():
         settings=production.load_export_settings(),
         headers=production.PRODUCTION_HEADERS,
         review=None,
+        is_admin=is_admin,
+        factory_preview=None,
+        factory_imports=production.factory_imports(),
     )
 
 

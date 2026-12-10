@@ -10,12 +10,15 @@ import copy
 import math
 import os
 import re
+import warnings
+from datetime import datetime
 
 from openpyxl import Workbook, load_workbook
 
 from copy_notes import strip_copy_history
 from quoting import DWG_KIND, SURCHARGE_KIND, with_clear_vitro_remark
 from storage import (
+    VANCOUVER,
     atomic_write_json,
     data_dir,
     lock_for,
@@ -51,6 +54,7 @@ def export_settings_path():
 PRODUCTION_TABS = (
     {'id': 'ids', 'label': 'Production IDs'},
     {'id': 'excel', 'label': 'Production Excel export'},
+    {'id': 'factory', 'label': 'Factory product list'},
 )
 
 
@@ -209,6 +213,138 @@ def makeup_from_code(code):
             token += ' Tempered'
         parts.append(token)
     return join_makeup(parts)
+
+
+def _format_total_mm(total):
+    if abs(total - round(total)) < 1e-9:
+        return str(int(round(total)))
+    return str(total)
+
+
+def _factory_class_name(lites):
+    """The five factory class names. Mixed builds use the annealed-plus-tempered class."""
+    tempered = [bool(lite.get('tempered')) for lite in lites]
+    if len(lites) >= 3:
+        if tempered and all(tempered):
+            return 'Tempered triple IGU'
+        if tempered and not any(tempered):
+            return 'Annealed Triple IGU'
+        return 'Annealed + Tempered IGU'
+    if tempered and all(tempered):
+        return 'Tempered IGU'
+    if not any(tempered):
+        return 'Annealed IGU'
+    return 'Annealed + Tempered IGU'
+
+
+def _sequence_from_code(code):
+    sequence = []
+    for raw in _split_plus(code):
+        folded = raw.casefold()
+        if 'superspacer' in folded or 'technoform' in folded:
+            match = re.match(
+                r'^(\d+(?:\.\d+)?)(SuperSpacer|Technoform) with Argon\(([^)]+)\)$',
+                raw, re.IGNORECASE,
+            )
+            if not match:
+                return []
+            mm, kind, seal = match.groups()
+            sequence.append({
+                'type': 'spacer', 'mm': _thickness_token(mm), 'kind': kind, 'seal': seal,
+            })
+            continue
+        match = re.match(r'^(T)?(\d+(?:\.\d+)?)(.+)$', raw, re.IGNORECASE)
+        if not match:
+            return []
+        temper, mm, name = match.groups()
+        sequence.append({
+            'type': 'lite', 'mm': _thickness_token(mm), 'name': _collapse(name),
+            'tempered': bool(temper),
+        })
+    return sequence
+
+
+def sequence_from_spec(spec):
+    """Lites and spacers in factory order. Empty when the spec is not an IGU."""
+    spec = normalize_igu_spec(spec)
+    sequence = []
+    for index in (1, 2, 3):
+        glass = spec.get(f'glass{index}') or ''
+        if not glass or str(glass).strip().lower() == 'n/a':
+            continue
+        token = glass_token(glass, False)
+        match = re.match(r'^(\d+(?:\.\d+)?)mm(.+)$', token or '')
+        if not match:
+            return []
+        sequence.append({
+            'type': 'lite',
+            'mm': _thickness_token(match.group(1)),
+            'name': _collapse(match.group(2)),
+            'tempered': spec.get(f'temper{index}') == 'yes',
+        })
+        spacer = spec.get(f'spacer{index}') or ''
+        if spacer and str(spacer).strip().lower() != 'n/a' and index < 3:
+            spacer_name = spacer_token(spacer, spec.get(f'sealant{index}'))
+            gap = re.match(
+                r'^(\d+(?:\.\d+)?)mm(SuperSpacer|Technoform) with Argon\(([^)]+)\)$',
+                spacer_name or '', re.IGNORECASE,
+            )
+            if not gap:
+                return []
+            sequence.append({
+                'type': 'spacer', 'mm': _thickness_token(gap.group(1)),
+                'kind': gap.group(2), 'seal': gap.group(3),
+            })
+    return sequence
+
+
+def suggest_factory_from_sequence(sequence):
+    """Factory Product Name, Product Code, and Class for one build.
+
+    Spacing follows the dominant pattern in the factory list: a space before
+    '+' after Tempered on an all-tempered unit, and a trailing space when the
+    name ends on a tempered lite. Annealed units stay tight and have no
+    trailing space.
+    """
+    if not sequence or not any(part.get('type') == 'lite' for part in sequence):
+        return None
+    lites = [part for part in sequence if part.get('type') == 'lite']
+    class_name = _factory_class_name(lites)
+    all_tempered = bool(lites) and all(part.get('tempered') for part in lites)
+    built = ''
+    total = 0.0
+    code_parts = []
+    for part in sequence:
+        total += float(part['mm'])
+        if part.get('type') == 'lite':
+            text = f"{part['mm']}mm{part['name']}"
+            if part.get('tempered'):
+                text += ' Tempered'
+            code_parts.append(('T' if part.get('tempered') else '') + part['mm'] + part['name'])
+        else:
+            text = f"{part['mm']}mm{part['kind']} with Argon({part['seal']})"
+            code_parts.append(f"{part['mm']}{part['kind']} with Argon({part['seal']})")
+        if not built:
+            built = text
+        elif all_tempered and built.endswith('Tempered'):
+            built += ' +' + text
+        else:
+            built += '+' + text
+    name = f'{_format_total_mm(total)} - {built}'
+    if built.endswith('Tempered'):
+        name += ' '
+    return {'name': name, 'code': '+'.join(code_parts), 'class': class_name}
+
+
+def suggest_factory_from_code(code):
+    return suggest_factory_from_sequence(_sequence_from_code(code))
+
+
+def suggest_factory_product(spec):
+    """Name, code, and class for an IGU the factory list does not contain yet."""
+    if not isinstance(spec, dict):
+        return None
+    return suggest_factory_from_sequence(sequence_from_spec(spec))
 
 
 def with_tempered_spacer_space(text):
@@ -534,26 +670,70 @@ def _factory_record(row):
     }
 
 
+def factory_store_path():
+    """Live factory list. Uploads replace rows here without a deploy."""
+    return os.path.join(data_dir(), 'factory_products.json')
+
+
+def _clear_factory_cache():
+    _FACTORY_CACHE.clear()
+    _SEED_CACHE.clear()
+
+
+def _seed_factory_rows():
+    loaded = read_json(factory_products_path(), [])
+    rows = []
+    if isinstance(loaded, list):
+        for raw in loaded:
+            row = _factory_record(raw)
+            if row:
+                rows.append(row)
+    return rows
+
+
+def ensure_factory_store():
+    """Copy the shipped list into DATA_DIR the first time the live table is read."""
+    path = factory_store_path()
+    if os.path.isfile(path):
+        return path
+    atomic_write_json(path, {'products': _seed_factory_rows(), 'imports': {}})
+    return path
+
+
+def _read_factory_store():
+    path = ensure_factory_store()
+    loaded = read_json(path, {})
+    if isinstance(loaded, list):
+        products = loaded
+        imports = {}
+    elif isinstance(loaded, dict):
+        products = loaded.get('products') if isinstance(loaded.get('products'), list) else []
+        imports = loaded.get('imports') if isinstance(loaded.get('imports'), dict) else {}
+    else:
+        products = []
+        imports = {}
+    return products, imports
+
+
 def _factory_index():
     """Factory rows by Product ID and by build structure. Names are not stripped."""
-    path = factory_products_path()
+    path = ensure_factory_store()
     stamp = os.path.getmtime(path) if os.path.isfile(path) else None
     cached = _FACTORY_CACHE.get((path, stamp))
     if cached is not None:
         return cached
-    loaded = read_json(path, [])
+    products, imports = _read_factory_store()
     by_id = {}
     by_structure = {}
-    if isinstance(loaded, list):
-        for raw in loaded:
-            row = _factory_record(raw)
-            if not row:
-                continue
-            by_id[row['id']] = row
-            key = structure_key_from_code(row['code'])
-            if key and key not in by_structure:
-                by_structure[key] = row
-    index = {'by_id': by_id, 'by_structure': by_structure}
+    for raw in products:
+        row = _factory_record(raw)
+        if not row:
+            continue
+        by_id[row['id']] = row
+        key = structure_key_from_code(row['code'])
+        if key and key not in by_structure:
+            by_structure[key] = row
+    index = {'by_id': by_id, 'by_structure': by_structure, 'imports': imports}
     _FACTORY_CACHE[(path, stamp)] = index
     return index
 
@@ -572,6 +752,182 @@ def factory_export_name(product_id):
     if not isinstance(name, str) or name == '':
         return None
     return name
+
+
+def factory_imports():
+    """Last upload time, in America/Vancouver, and who uploaded, per class."""
+    return dict(_factory_index().get('imports') or {})
+
+
+FACTORY_XLS_HEADERS = (
+    '自序',
+    'Product Code',
+    'Quick Query',
+    'Product Name',
+    'Product ID',
+    'Product Abbreviation',
+    'Class Id',
+    'Class Name',
+    'DefaultPrice',
+)
+
+
+def _normalize_factory_header(value):
+    text = '' if value is None else str(value)
+    text = text.replace('\r\n', ' ').replace('\r', ' ').replace('\n', ' ')
+    return re.sub(r'\s+', ' ', text).strip()
+
+
+def _xls_cell(cell):
+    """Cell text. Numeric ids drop a trailing .0. Text is not stripped."""
+    import xlrd
+    if cell.ctype == xlrd.XL_CELL_EMPTY:
+        return ''
+    if cell.ctype == xlrd.XL_CELL_NUMBER:
+        value = cell.value
+        if isinstance(value, float) and value.is_integer():
+            return str(int(value))
+        return str(value)
+    if cell.ctype == xlrd.XL_CELL_TEXT:
+        return cell.value
+    if cell.value is None:
+        return ''
+    return str(cell.value)
+
+
+def parse_factory_xls(path):
+    """Rows from a factory .xls export. The sheet is 派尔. Headers are normalized; values are not."""
+    import xlrd
+    with warnings.catch_warnings():
+        warnings.filterwarnings('ignore', message='.*OLE2 inconsistency.*')
+        warnings.filterwarnings('ignore', category=UserWarning, module='xlrd')
+        book = xlrd.open_workbook(path)
+    try:
+        sheet = book.sheet_by_name('派尔')
+    except xlrd.XLRDError as exc:
+        raise ValueError('The workbook needs a sheet named 派尔.') from exc
+    header_row = None
+    columns = {}
+    for row_index in range(min(sheet.nrows, 10)):
+        labels = [_normalize_factory_header(sheet.cell_value(row_index, col)) for col in range(sheet.ncols)]
+        if 'Product ID' in labels and 'Product Name' in labels and 'Product Code' in labels:
+            header_row = row_index
+            columns = {label: index for index, label in enumerate(labels) if label}
+            break
+    if header_row is None:
+        raise ValueError('The 派尔 sheet needs Product Code, Product Name, and Product ID columns.')
+    rows = []
+    for row_index in range(header_row + 1, sheet.nrows):
+        def cell(name, row_index=row_index):
+            index = columns.get(name)
+            if index is None or index >= sheet.ncols:
+                return ''
+            return _xls_cell(sheet.cell(row_index, index))
+        product_id = str(cell('Product ID') or '').strip()
+        name = cell('Product Name')
+        if isinstance(name, str):
+            pass
+        else:
+            name = '' if name is None else str(name)
+        if not product_id or name == '':
+            continue
+        rows.append({
+            'id': product_id,
+            'code': cell('Product Code'),
+            'name': name,
+            'quick_query': cell('Quick Query'),
+            'abbreviation': cell('Product Abbreviation'),
+            'class_id': cell('Class Id'),
+            'class': cell('Class Name'),
+            'default_price': cell('DefaultPrice'),
+        })
+    if not rows:
+        raise ValueError('The 派尔 sheet has no product rows.')
+    return rows
+
+
+def preview_factory_rows(rows):
+    """Split an upload into new ids, names that changed, and names that are unchanged."""
+    current = load_factory_products()
+    new, changed, unchanged = [], [], []
+    for raw in rows or []:
+        row = _factory_record(raw)
+        if not row:
+            continue
+        row['quick_query'] = raw.get('quick_query') or ''
+        row['abbreviation'] = raw.get('abbreviation') or ''
+        row['class_id'] = raw.get('class_id') or row.get('class_id') or ''
+        row['default_price'] = raw.get('default_price') or ''
+        old = current.get(row['id'])
+        if not old:
+            new.append(row)
+        elif old.get('name') != row['name']:
+            shown = dict(row)
+            shown['previous_name'] = old.get('name') or ''
+            changed.append(shown)
+        else:
+            unchanged.append(row)
+    return {'new': new, 'changed': changed, 'unchanged': unchanged}
+
+
+def save_factory_preview(token, rows):
+    path = _pending_path()
+    with lock_for(path):
+        pending = read_json(path, {})
+        if not isinstance(pending, dict):
+            pending = {}
+        pending[token] = {'factory_rows': rows}
+        atomic_write_json(path, pending)
+    return token
+
+
+def load_factory_preview(token):
+    pending = read_json(_pending_path(), {})
+    if not isinstance(pending, dict):
+        return None
+    found = pending.get(token)
+    if not isinstance(found, dict) or 'factory_rows' not in found:
+        return None
+    return found.get('factory_rows') or []
+
+
+def upsert_factory_rows(rows, user):
+    """Insert or replace factory products by Product ID. Names are stored exactly."""
+    path = ensure_factory_store()
+    with lock_for(path):
+        products, imports = _read_factory_store()
+        by_id = {}
+        ordered = []
+        for raw in products:
+            row = _factory_record(raw)
+            if not row:
+                continue
+            if row['id'] not in by_id:
+                ordered.append(row['id'])
+            by_id[row['id']] = row
+        classes = set()
+        for raw in rows or []:
+            row = _factory_record(raw)
+            if not row:
+                continue
+            row['quick_query'] = raw.get('quick_query') or ''
+            row['abbreviation'] = raw.get('abbreviation') or ''
+            row['class_id'] = str(raw.get('class_id') or row.get('class_id') or '')
+            row['default_price'] = raw.get('default_price') or ''
+            if row['id'] not in by_id:
+                ordered.append(row['id'])
+            by_id[row['id']] = row
+            if row.get('class'):
+                classes.add(row['class'])
+        when = datetime.now(VANCOUVER).strftime('%Y-%m-%d %H:%M')
+        for class_name in classes:
+            imports[class_name] = {'at': when, 'user': user or ''}
+        atomic_write_json(path, {
+            'products': [by_id[product_id] for product_id in ordered],
+            'imports': imports,
+        })
+    _clear_factory_cache()
+    return load_factory_products()
 
 
 def factory_match_spec(spec):
@@ -624,7 +980,9 @@ def seed_products(path=None):
     stamp = os.path.getmtime(chosen) if chosen and os.path.isfile(chosen) else None
     factory_path = factory_products_path()
     factory_stamp = os.path.getmtime(factory_path) if path is None and os.path.isfile(factory_path) else None
-    cache_key = (chosen, stamp, factory_stamp)
+    live_path = factory_store_path()
+    live_stamp = os.path.getmtime(live_path) if path is None and os.path.isfile(live_path) else None
+    cache_key = (chosen, stamp, factory_stamp, live_stamp)
     cached = _SEED_CACHE.get(cache_key)
     if cached and path is None:
         return cached
@@ -1045,23 +1403,34 @@ def excel_identity(item):
     if factory:
         return _factory_identity(factory)
     found = lookup_product(spec, source_name)
+
+    def _unmatched(identity):
+        suggestion = suggest_factory_product(spec) if not identity.get('product_id') else None
+        if suggestion:
+            identity['product_name'] = suggestion['name']
+            identity['suggested_code'] = suggestion['code']
+            identity['suggested_class'] = suggestion['class']
+            identity['matched'] = False
+        return identity
     if makeup_from_spec(spec) and found.get('product_name'):
-        return _with_factory_name({
+        return _unmatched(_with_factory_name({
             'product_id': found['product_id'],
             'product_name': found['product_name'],
             'matched': bool(found['product_id']),
-        }, spec, source_name)
+        }, spec, source_name))
     hit = registry_for_name(source_name)
     if hit:
-        return _with_factory_name({
+        return _unmatched(_with_factory_name({
             'product_id': hit['product_id'],
             'product_name': hit['product_name'],
             'matched': True,
-        }, spec, source_name)
+        }, spec, source_name))
     _key, fallback = canonical_build(source_name or found.get('product_name') or '')
     if not fallback:
         fallback = strip_size_suffix(strip_inch_overall(source_name or ''))
-    return _with_factory_name({'product_id': '', 'product_name': fallback, 'matched': False}, spec, source_name)
+    return _unmatched(_with_factory_name(
+        {'product_id': '', 'product_name': fallback, 'matched': False}, spec, source_name,
+    ))
 
 
 def floor_code(item):
@@ -1091,7 +1460,7 @@ def line_export(item, quantity=None, serial=None, currency=None, fx_rate=None):
             quantity = int(item.get('pcs') or 0)
         except (TypeError, ValueError):
             quantity = 0
-    return {
+    row = {
         'Serial Number': serial,
         'Floor Code': floor_code(item),
         'Product ID': identity['product_id'],
@@ -1104,6 +1473,13 @@ def line_export(item, quantity=None, serial=None, currency=None, fx_rate=None):
         'Quantity': quantity,
         'Remarks': with_clear_vitro_remark(strip_copy_history(item.get('remarks')).strip(), spec),
     }
+    if identity.get('suggested_code'):
+        row['_new_product'] = {
+            'code': identity['suggested_code'],
+            'name': identity['product_name'],
+            'class': identity.get('suggested_class') or '',
+        }
+    return row
 
 
 def export_lines(items, currency=None, fx_rate=None):
@@ -1171,7 +1547,8 @@ def workbook_bytes(items, currency=None, fx_rate=None):
     sheet = book.active
     sheet.title = 'Production'
     sheet.append(list(PRODUCTION_HEADERS))
-    for row_index, row in enumerate(export_lines(items, currency=currency, fx_rate=fx_rate), start=2):
+    exported = export_lines(items, currency=currency, fx_rate=fx_rate)
+    for row_index, row in enumerate(exported, start=2):
         for column, header in enumerate(PRODUCTION_HEADERS, start=1):
             cell = sheet.cell(row_index, column)
             value = row.get(header)
@@ -1217,6 +1594,23 @@ def workbook_bytes(items, currency=None, fx_rate=None):
                 cell.alignment = Alignment(horizontal='right')
             elif header == 'Remarks':
                 cell.alignment = Alignment(wrap_text=True, vertical='top')
+    new_products = []
+    seen_codes = set()
+    for row in exported:
+        extra = row.get('_new_product')
+        if not extra or extra.get('code') in seen_codes:
+            continue
+        seen_codes.add(extra.get('code'))
+        new_products.append(extra)
+    if new_products:
+        notice = book.create_sheet('New products')
+        notice['A1'] = 'New products to create in the production ERP'
+        notice.append(['Product Code', 'Product Name', 'Class Name'])
+        for extra in new_products:
+            notice.append([extra.get('code') or '', extra.get('name') or '', extra.get('class') or ''])
+        notice.column_dimensions['A'].width = 72
+        notice.column_dimensions['B'].width = 88
+        notice.column_dimensions['C'].width = 28
     from io import BytesIO
     buffer = BytesIO()
     book.save(buffer)

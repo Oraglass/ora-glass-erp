@@ -5,3 +5,4 @@ gunicorn==21.2.0
 reportlab==4.0.8
 pdfplumber==0.11.4
 xlrd==2.0.1
+xlwt==1.3.0

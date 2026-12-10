@@ -133,6 +133,46 @@ def test_a_tight_tempered_plus_still_matches_the_same_id():
     assert spaced['product_id'] == tight['product_id'] == '213'
 
 
+def test_generator_reproduces_the_dominant_factory_pattern():
+    """179 of 190 names match. The rest are odd spacing or a code that disagrees with the name."""
+    rows = _rows()
+    exceptions = []
+    for row in rows:
+        got = production.suggest_factory_from_code(row['code'])
+        if not got or got['name'] != row['name'] or got['code'] != row['code'] or got['class'] != row['class']:
+            exceptions.append(row['id'])
+    assert len(rows) - len(exceptions) == 179
+    assert exceptions == [51, 145, 226, 227, 134, 7, 64, 101, 111, 122, 224]
+
+
+def test_an_unmatched_build_exports_a_factory_style_name_and_a_new_product_sheet():
+    spec = {
+        'glass1': 'Planitherm 6mm', 'temper1': 'yes',
+        'spacer1': 'Superspacer 12mm / sqf', 'sealant1': 'Polysulfide',
+        'glass2': 'Clear Glass 6mm', 'temper2': 'yes',
+        'width': 24, 'height': 36, 'unit': 'in',
+    }
+    item = {'name': 'new', 'spec': spec, 'pcs': 1, 'price_sqf': 4}
+    identity = production.excel_identity(item)
+    suggestion = production.suggest_factory_product(spec)
+    assert identity['product_id'] == ''
+    assert identity['matched'] is False
+    assert identity['product_name'] == suggestion['name']
+    assert identity['product_name'] == (
+        '24 - 6mmPlanitherm Tempered +12mmSuperSpacer with Argon(Polysulfide)+6mmClear Glass Tempered '
+    )
+    assert suggestion['code'] == 'T6Planitherm+12SuperSpacer with Argon(Polysulfide)+T6Clear Glass'
+    assert suggestion['class'] == 'Tempered IGU'
+    book = load_workbook(io.BytesIO(production.workbook_bytes([item])))
+    notice = book['New products']
+    assert notice['A1'].value == 'New products to create in the production ERP'
+    assert notice['A3'].value == suggestion['code']
+    assert notice['B3'].value == suggestion['name']
+    assert notice['B3'].value.endswith(' ')
+    assert notice['C3'].value == 'Tempered IGU'
+    assert book['Production']['C2'].value in (None, '')
+
+
 def test_each_igu_class_exports_its_exact_factory_name():
     """One build from each factory class, including trailing spaces and Tempered+."""
     samples = [
