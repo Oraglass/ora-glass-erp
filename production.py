@@ -1,6 +1,8 @@
 """Production-software product IDs and the order Excel export.
 
 Product IDs come from the MAC_IGU sheet, the last tab of pricing_base.xlsx.
+The factory's own list, factory_products.json, supplies the Product Name written
+to the production Excel file, including a trailing space when the factory has one.
 A blank ID is normal: the production software assigns one after import.
 """
 
@@ -414,13 +416,82 @@ def read_product_sheet(path=None):
 
 
 _SEED_CACHE = {}
+_FACTORY_CACHE = {}
+
+
+def factory_products_path():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), 'factory_products.json')
+
+
+def load_factory_products():
+    """Factory production-ERP rows, keyed by Product ID. Names are not stripped."""
+    path = factory_products_path()
+    stamp = os.path.getmtime(path) if os.path.isfile(path) else None
+    cached = _FACTORY_CACHE.get((path, stamp))
+    if cached is not None:
+        return cached
+    loaded = read_json(path, [])
+    by_id = {}
+    if isinstance(loaded, list):
+        for row in loaded:
+            if not isinstance(row, dict):
+                continue
+            product_id = str(row.get('product_id') or '').strip()
+            name = row.get('product_name')
+            if not product_id or not isinstance(name, str) or name == '':
+                continue
+            by_id[product_id] = row
+    _FACTORY_CACHE[(path, stamp)] = by_id
+    return by_id
+
+
+def factory_export_name(product_id):
+    """Exact factory Product Name for this ID, trailing space included."""
+    row = load_factory_products().get(str(product_id or '').strip())
+    if not row:
+        return None
+    name = row.get('product_name')
+    if not isinstance(name, str) or name == '':
+        return None
+    return name
+
+
+def _add_factory_products(products):
+    """Give a Product ID to factory builds that are not already on MAC_IGU.
+
+    Matching still ignores spaces around '+'. An ID already on the sheet is left
+    on that sheet row. The Excel name is applied later and is not stored here.
+    """
+    known_ids = {str(record.get('product_id') or '').strip() for record in products.values()}
+    for product_id, row in load_factory_products().items():
+        if product_id in known_ids:
+            continue
+        makeup = makeup_from_product_name(row.get('product_name') or '')
+        key = igu_match_key(makeup)
+        if not key or key in products:
+            continue
+        products[key] = {
+            'kind': 'igu',
+            'key': key,
+            'label': makeup,
+            'product_id': product_id,
+            'product_name': production_name_for_makeup(makeup, products),
+            'erp_name': makeup,
+            'matched': True,
+            'missing': [],
+        }
+        known_ids.add(product_id)
+    return products
 
 
 def seed_products(path=None):
     """Map MAC_IGU rows onto ERP IGU makeups. Unmatched rows stay in the list for the report."""
     chosen = path or resolve_pricing_path()
     stamp = os.path.getmtime(chosen) if chosen and os.path.isfile(chosen) else None
-    cached = _SEED_CACHE.get((chosen, stamp))
+    factory_path = factory_products_path()
+    factory_stamp = os.path.getmtime(factory_path) if path is None and os.path.isfile(factory_path) else None
+    cache_key = (chosen, stamp, factory_stamp)
+    cached = _SEED_CACHE.get(cache_key)
     if cached and path is None:
         return cached
     glass_names, spacer_names = _pricing_names(chosen) if chosen else ([], [])
@@ -462,7 +533,8 @@ def seed_products(path=None):
         products.setdefault(record['key'], record)
     report = {'matched': matched, 'unmatched': unmatched, 'sheet_rows': matched + len(unmatched)}
     if path is None:
-        _SEED_CACHE[(chosen, stamp)] = (products, report)
+        _add_factory_products(products)
+        _SEED_CACHE[cache_key] = (products, report)
     return products, report
 
 
@@ -792,8 +864,16 @@ def lookup_product(spec, fallback_name=''):
     return {'product_id': product_id, 'product_name': name, 'known': record is not None}
 
 
+def _with_factory_name(identity):
+    """Use the factory's exact Product Name when this ID is on the factory list."""
+    exact = factory_export_name(identity.get('product_id'))
+    if exact is not None:
+        identity['product_name'] = exact
+    return identity
+
+
 def excel_identity(item):
-    """Production Excel name and ID. A match uses the registry text exactly."""
+    """Production Excel name and ID. A factory ID uses that list's exact name."""
     spec = item.get('spec') if isinstance(item.get('spec'), dict) else {}
     source_name = item.get('name') or ''
     try:
@@ -804,22 +884,22 @@ def excel_identity(item):
         source_name = item.get('name') or ''
     found = lookup_product(spec, source_name)
     if makeup_from_spec(spec) and found.get('product_name'):
-        return {
+        return _with_factory_name({
             'product_id': found['product_id'],
             'product_name': found['product_name'],
             'matched': bool(found['product_id']),
-        }
+        })
     hit = registry_for_name(source_name)
     if hit:
-        return {
+        return _with_factory_name({
             'product_id': hit['product_id'],
             'product_name': hit['product_name'],
             'matched': True,
-        }
+        })
     _key, fallback = canonical_build(source_name or found.get('product_name') or '')
     if not fallback:
         fallback = strip_size_suffix(strip_inch_overall(source_name or ''))
-    return {'product_id': '', 'product_name': fallback, 'matched': False}
+    return _with_factory_name({'product_id': '', 'product_name': fallback, 'matched': False})
 
 
 def floor_code(item):

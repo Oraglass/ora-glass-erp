@@ -291,10 +291,11 @@ def test_excel_uses_the_registry_name_and_a_customer_project_po_filename():
     assert sized_row['product_id'] == '84'
     assert sized_row['product_name'] == row['product_name']
     assert '1000' not in sized_row['product_name']
-    unmatched = production.excel_identity({'name': example, 'spec': {}})
-    assert unmatched['matched'] is False
-    assert unmatched['product_id'] == ''
-    assert '(1 5/8' not in unmatched['product_name']
+    matched_triple = production.excel_identity({'name': example, 'spec': {}})
+    assert matched_triple['matched'] is True
+    assert matched_triple['product_id'] == '215'
+    assert matched_triple['product_name'].endswith(' ')
+    assert '(1 5/8' not in matched_triple['product_name']
     filename = production.production_filename({
         'company': 'HighQ Developments Inc',
         'project': 'Misc',
@@ -402,16 +403,21 @@ def test_line_descriptions_collapse_to_the_build_and_existing_rows_are_migrated(
     assert saved[seeded_name]['product_id'] == '84'
     assert saved[seeded_name]['order_count'] == 1
     assert '615' not in clear_name and '"' not in clear_name
-    expected = {
+    still_blank = {
         '32 - 4mmLoE Q-270 Tempered +24mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered',
         '32 - 4mmSolarban60 VT Tempered +24mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered',
-        '42 - 4mmLoE Q-270 Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered'
-        ' +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered',
-        '42 - 4mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered'
-        ' +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered',
     }
-    for name in expected:
+    now_known = {
+        '42 - 4mmLoE Q-270 Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered'
+        ' +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered': '226',
+        '42 - 4mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered'
+        ' +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered': '215',
+    }
+    for name in still_blank:
         assert saved[name]['product_id'] == ''
+        assert ' x ' not in name
+    for name, product_id in now_known.items():
+        assert saved[name]['product_id'] == product_id
         assert ' x ' not in name
     flagged = [row for row in production.registry_rows() if row['id_conflict']]
     assert {row['product_id'] for row in flagged} == {'11', '22'}

@@ -47,7 +47,7 @@ def test_mac_igu_names_match_the_erp_and_excel_uses_the_sheet_text():
     assert triple_row['product_id'] == '74'
     assert triple_row['product_name'] == (
         '42 - 6mmSolarban60 VT Tempered +14mmSuperSpacer with Argon(Polysulfide)'
-        '+4mmSolarCoat Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered'
+        '+4mmSolarCoat Tempered +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered '
     )
     assert id7['product_id'] == '7'
     assert id7['product_name'] == (
