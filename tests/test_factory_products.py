@@ -19,18 +19,38 @@ def _spec(glass1, spacer1, glass2, spacer2, glass3, temper='yes'):
     }
 
 
+def _rows():
+    return json.loads(open(production.factory_products_path(), encoding='utf-8').read())
+
+
 def _factory():
-    rows = json.loads(open(production.factory_products_path(), encoding='utf-8').read())
-    return {row['product_id']: row['product_name'] for row in rows}
+    names = {}
+    for row in _rows():
+        product_id = str(row['id'] if 'id' in row else row['product_id'])
+        name = row['name'] if 'name' in row else row['product_name']
+        names[product_id] = name
+    return names
 
 
-def test_factory_list_keeps_a_trailing_space_on_every_name_except_145():
-    names = _factory()
-    assert len(names) == 62
-    assert names['213'].endswith('Tempered ')
-    assert names['145'].endswith('Tempered')
-    assert not names['145'].endswith(' ')
-    assert sum(name.endswith(' ') for name in names.values()) == 61
+def test_every_factory_entry_round_trips_unchanged():
+    path = production.factory_products_path()
+    original = open(path, encoding='utf-8').read()
+    rows = json.loads(original)
+    assert json.loads(original) == rows
+    assert len(rows) == 190
+    assert len({row['id'] for row in rows}) == 190
+    counts = {}
+    for row in rows:
+        counts[row['class']] = counts.get(row['class'], 0) + 1
+        assert production.factory_export_name(row['id']) == row['name']
+        assert production.factory_export_name(str(row['id'])) == row['name']
+    assert counts == {
+        'Tempered IGU': 65,
+        'Tempered triple IGU': 62,
+        'Annealed IGU': 43,
+        'Annealed Triple IGU': 15,
+        'Annealed + Tempered IGU': 5,
+    }
 
 
 def test_id_213_exports_with_the_factory_trailing_space():
@@ -111,3 +131,45 @@ def test_a_tight_tempered_plus_still_matches_the_same_id():
     spaced = production.registry_for_name(_factory()['213'])
     tight = production.registry_for_name(_factory()['213'].replace('Tempered +', 'Tempered+').rstrip(' '))
     assert spaced['product_id'] == tight['product_id'] == '213'
+
+
+def test_each_igu_class_exports_its_exact_factory_name():
+    """One build from each factory class, including trailing spaces and Tempered+."""
+    samples = [
+        ('7', _spec('Clear Glass 6mm', 'Superspacer 16mm / sqf', 'Clear Glass 6mm', '', '', temper='yes'), 'Tempered IGU'),
+        ('213', _spec('Solarban60 VT 4mm', 'Superspacer 18mm / sqf', 'Clear Glass 4mm', 'Superspacer 18mm / sqf', 'Clear Glass 4mm'), 'Tempered triple IGU'),
+        ('134', {
+            'glass1': 'SolarCoat 4mm', 'temper1': 'n/a',
+            'spacer1': 'Superspacer 12mm / sqf', 'sealant1': 'Polysulfide',
+            'glass2': 'Clear Glass 4mm', 'temper2': 'n/a',
+            'width': 20, 'height': 30, 'unit': 'in',
+        }, 'Annealed IGU'),
+        ('27', {
+            'glass1': 'Solarban60 4mm', 'temper1': 'n/a',
+            'spacer1': 'Superspacer 12mm / sqf', 'sealant1': 'Polysulfide',
+            'glass2': 'SolarCoat 4mm', 'temper2': 'n/a',
+            'spacer2': 'Superspacer 12mm / sqf', 'sealant2': 'Polysulfide',
+            'glass3': 'Clear Glass 4mm', 'temper3': 'n/a',
+            'width': 24, 'height': 36, 'unit': 'in',
+        }, 'Annealed Triple IGU'),
+        ('199', {
+            'glass1': 'LoE 180 4mm', 'temper1': 'n/a',
+            'spacer1': 'Superspacer 16mm / sqf', 'sealant1': 'Polysulfide',
+            'glass2': 'SolarCoat 4mm', 'temper2': 'yes',
+            'width': 24, 'height': 36, 'unit': 'in',
+        }, 'Annealed + Tempered IGU'),
+    ]
+    classes = {row['class']: row for row in _rows()}
+    names = _factory()
+    for product_id, spec, class_name in samples:
+        identity = production.excel_identity({'name': 'stale', 'spec': spec})
+        assert identity['product_id'] == product_id, class_name
+        assert identity['product_name'] == names[product_id]
+        assert classes[class_name]['class'] == class_name
+    assert names['7'].endswith('Tempered ')
+    assert 'Tempered+16mm' in names['7']
+    assert names['213'].endswith('Tempered ')
+    assert names['134'].startswith('20- 4mmSolarCoat')
+    assert not names['134'].endswith(' ')
+    assert not names['27'].endswith(' ')
+    assert names['199'].endswith('Tempered ')

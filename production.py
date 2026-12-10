@@ -124,6 +124,93 @@ def igu_match_key(text):
     return collapsed.casefold()
 
 
+def _split_plus(text):
+    return [part.strip() for part in re.split(r'\s*\+\s*', str(text or '')) if part.strip()]
+
+
+def _thickness_token(value):
+    text = str(value)
+    if text.endswith('.0'):
+        text = text[:-2]
+    return text
+
+
+def structure_key_from_code(code):
+    """Build identity from a factory Product Code. Spacing around '+' is ignored."""
+    parts = []
+    for raw in _split_plus(code):
+        folded = raw.casefold()
+        if 'superspacer' in folded or 'technoform' in folded:
+            match = re.match(
+                r'^(\d+(?:\.\d+)?)(SuperSpacer|Technoform) with Argon\(([^)]+)\)$',
+                raw, re.IGNORECASE,
+            )
+            if not match:
+                return ''
+            mm, kind, seal = match.groups()
+            parts.append(f'{_thickness_token(mm)}|{kind.casefold()}|{seal.casefold()}')
+            continue
+        match = re.match(r'^(T)?(\d+(?:\.\d+)?)(.+)$', raw, re.IGNORECASE)
+        if not match:
+            return ''
+        temper, mm, name = match.groups()
+        flag = 't' if temper else 'a'
+        parts.append(f'{flag}|{_thickness_token(mm)}|{_collapse(name).casefold()}')
+    return '+'.join(parts)
+
+
+def structure_key_from_makeup(makeup):
+    """Same identity as a Product Code, read from an ERP makeup string."""
+    parts = []
+    for raw in _split_plus(makeup):
+        folded = raw.casefold()
+        if 'superspacer' in folded or 'technoform' in folded:
+            match = re.match(
+                r'^(\d+(?:\.\d+)?)mm(SuperSpacer|Technoform) with Argon\(([^)]+)\)$',
+                raw, re.IGNORECASE,
+            )
+            if not match:
+                return ''
+            mm, kind, seal = match.groups()
+            parts.append(f'{_thickness_token(mm)}|{kind.casefold()}|{seal.casefold()}')
+            continue
+        tempered = folded.endswith(' tempered')
+        body = re.sub(r'\s+tempered$', '', raw, flags=re.IGNORECASE).strip()
+        match = re.match(r'^(\d+(?:\.\d+)?)mm(.+)$', body, re.IGNORECASE)
+        if not match:
+            return ''
+        mm, name = match.groups()
+        flag = 't' if tempered else 'a'
+        parts.append(f'{flag}|{_thickness_token(mm)}|{_collapse(name).casefold()}')
+    return '+'.join(parts)
+
+
+def makeup_from_code(code):
+    """ERP makeup for a factory Product Code, so the build can be looked up."""
+    parts = []
+    for raw in _split_plus(code):
+        folded = raw.casefold()
+        if 'superspacer' in folded or 'technoform' in folded:
+            match = re.match(
+                r'^(\d+(?:\.\d+)?)(SuperSpacer|Technoform) with Argon\(([^)]+)\)$',
+                raw, re.IGNORECASE,
+            )
+            if not match:
+                return ''
+            mm, kind, seal = match.groups()
+            parts.append(f'{_thickness_token(mm)}mm{kind} with Argon({seal})')
+            continue
+        match = re.match(r'^(T)?(\d+(?:\.\d+)?)(.+)$', raw, re.IGNORECASE)
+        if not match:
+            return ''
+        temper, mm, name = match.groups()
+        token = f'{_thickness_token(mm)}mm{_collapse(name)}'
+        if temper:
+            token += ' Tempered'
+        parts.append(token)
+    return join_makeup(parts)
+
+
 def with_tempered_spacer_space(text):
     """MAC_IGU writes a tempered lite as 'Tempered +' when a spacer follows it."""
     return re.sub(r'Tempered\s*\+', 'Tempered +', str(text or ''))
@@ -423,8 +510,32 @@ def factory_products_path():
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), 'factory_products.json')
 
 
-def load_factory_products():
-    """Factory production-ERP rows, keyed by Product ID. Names are not stripped."""
+def _factory_record(row):
+    """One factory row. The Product Name is kept exactly, including trailing spaces."""
+    if not isinstance(row, dict):
+        return None
+    raw_id = row.get('id') if 'id' in row else row.get('product_id')
+    product_id = str(raw_id or '').strip()
+    if product_id.endswith('.0') and product_id[:-2].isdigit():
+        product_id = product_id[:-2]
+    name = row.get('name') if 'name' in row else row.get('product_name')
+    code = row.get('code') if 'code' in row else row.get('product_code')
+    if not product_id or not isinstance(name, str):
+        return None
+    return {
+        'id': product_id,
+        'product_id': product_id,
+        'name': name,
+        'product_name': name,
+        'code': code if isinstance(code, str) else '',
+        'product_code': code if isinstance(code, str) else '',
+        'class': row.get('class') or row.get('class_name') or '',
+        'class_id': str(row.get('class_id') or ''),
+    }
+
+
+def _factory_index():
+    """Factory rows by Product ID and by build structure. Names are not stripped."""
     path = factory_products_path()
     stamp = os.path.getmtime(path) if os.path.isfile(path) else None
     cached = _FACTORY_CACHE.get((path, stamp))
@@ -432,17 +543,24 @@ def load_factory_products():
         return cached
     loaded = read_json(path, [])
     by_id = {}
+    by_structure = {}
     if isinstance(loaded, list):
-        for row in loaded:
-            if not isinstance(row, dict):
+        for raw in loaded:
+            row = _factory_record(raw)
+            if not row:
                 continue
-            product_id = str(row.get('product_id') or '').strip()
-            name = row.get('product_name')
-            if not product_id or not isinstance(name, str) or name == '':
-                continue
-            by_id[product_id] = row
-    _FACTORY_CACHE[(path, stamp)] = by_id
-    return by_id
+            by_id[row['id']] = row
+            key = structure_key_from_code(row['code'])
+            if key and key not in by_structure:
+                by_structure[key] = row
+    index = {'by_id': by_id, 'by_structure': by_structure}
+    _FACTORY_CACHE[(path, stamp)] = index
+    return index
+
+
+def load_factory_products():
+    """Factory production-ERP rows, keyed by Product ID. Names are not stripped."""
+    return _factory_index()['by_id']
 
 
 def factory_export_name(product_id):
@@ -450,25 +568,41 @@ def factory_export_name(product_id):
     row = load_factory_products().get(str(product_id or '').strip())
     if not row:
         return None
-    name = row.get('product_name')
+    name = row.get('name')
     if not isinstance(name, str) or name == '':
         return None
     return name
 
 
+def factory_match_spec(spec):
+    """Factory row whose Product Code is this ERP build. Spacing around '+' is ignored."""
+    if not isinstance(spec, dict) or not spec:
+        return None
+    key = structure_key_from_makeup(makeup_from_spec(spec))
+    if not key:
+        return None
+    return _factory_index()['by_structure'].get(key)
+
+
 def _add_factory_products(products):
     """Give a Product ID to factory builds that are not already on MAC_IGU.
 
-    Matching still ignores spaces around '+'. An ID already on the sheet is left
-    on that sheet row. The Excel name is applied later and is not stored here.
+    The Product Code is the build. A code that describes a different build from
+    the MAC_IGU name does not replace that sheet row. The Excel name is applied
+    later from the factory list and is not stored here.
     """
     known_ids = {str(record.get('product_id') or '').strip() for record in products.values()}
     for product_id, row in load_factory_products().items():
-        if product_id in known_ids:
-            continue
-        makeup = makeup_from_product_name(row.get('product_name') or '')
+        makeup = makeup_from_code(row.get('code') or '')
         key = igu_match_key(makeup)
-        if not key or key in products:
+        if not key:
+            continue
+        if key in products:
+            current_id = str(products[key].get('product_id') or '').strip()
+            if current_id and current_id != product_id:
+                products[key]['product_id'] = product_id
+            continue
+        if product_id in known_ids:
             continue
         products[key] = {
             'kind': 'igu',
@@ -864,11 +998,36 @@ def lookup_product(spec, fallback_name=''):
     return {'product_id': product_id, 'product_name': name, 'known': record is not None}
 
 
-def _with_factory_name(identity):
-    """Use the factory's exact Product Name when this ID is on the factory list."""
-    exact = factory_export_name(identity.get('product_id'))
-    if exact is not None:
-        identity['product_name'] = exact
+def _factory_identity(row):
+    return {
+        'product_id': row['product_id'],
+        'product_name': row['name'],
+        'matched': True,
+    }
+
+
+def _with_factory_name(identity, spec, source_name):
+    """Use the factory name when this ID's Product Code is the build being exported.
+
+    A MAC_IGU id whose factory code describes a different build is left blank.
+    The full factory list wins over the sheet name.
+    """
+    product_id = str(identity.get('product_id') or '').strip()
+    row = load_factory_products().get(product_id)
+    if not row:
+        return identity
+    spec_key = ''
+    if isinstance(spec, dict) and spec:
+        spec_key = structure_key_from_makeup(makeup_from_spec(spec))
+    if not spec_key:
+        spec_key = structure_key_from_makeup(makeup_from_product_name(source_name))
+    code_key = structure_key_from_code(row.get('code') or '')
+    if spec_key and code_key and spec_key != code_key:
+        identity['product_id'] = ''
+        identity['matched'] = False
+        return identity
+    identity['product_name'] = row['name']
+    identity['matched'] = True
     return identity
 
 
@@ -882,24 +1041,27 @@ def excel_identity(item):
             source_name = documents.build_label(spec) or source_name
     except Exception:
         source_name = item.get('name') or ''
+    factory = factory_match_spec(spec)
+    if factory:
+        return _factory_identity(factory)
     found = lookup_product(spec, source_name)
     if makeup_from_spec(spec) and found.get('product_name'):
         return _with_factory_name({
             'product_id': found['product_id'],
             'product_name': found['product_name'],
             'matched': bool(found['product_id']),
-        })
+        }, spec, source_name)
     hit = registry_for_name(source_name)
     if hit:
         return _with_factory_name({
             'product_id': hit['product_id'],
             'product_name': hit['product_name'],
             'matched': True,
-        })
+        }, spec, source_name)
     _key, fallback = canonical_build(source_name or found.get('product_name') or '')
     if not fallback:
         fallback = strip_size_suffix(strip_inch_overall(source_name or ''))
-    return _with_factory_name({'product_id': '', 'product_name': fallback, 'matched': False})
+    return _with_factory_name({'product_id': '', 'product_name': fallback, 'matched': False}, spec, source_name)
 
 
 def floor_code(item):

@@ -403,19 +403,14 @@ def test_line_descriptions_collapse_to_the_build_and_existing_rows_are_migrated(
     assert saved[seeded_name]['product_id'] == '84'
     assert saved[seeded_name]['order_count'] == 1
     assert '615' not in clear_name and '"' not in clear_name
-    still_blank = {
-        '32 - 4mmLoE Q-270 Tempered +24mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered',
-        '32 - 4mmSolarban60 VT Tempered +24mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered',
-    }
     now_known = {
+        '32 - 4mmLoE Q-270 Tempered +24mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered': '225',
+        '32 - 4mmSolarban60 VT Tempered +24mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered': '216',
         '42 - 4mmLoE Q-270 Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered'
         ' +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered': '226',
         '42 - 4mmSolarban60 VT Tempered +16mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered'
         ' +14mmSuperSpacer with Argon(Polysulfide)+4mmClear Glass Tempered': '215',
     }
-    for name in still_blank:
-        assert saved[name]['product_id'] == ''
-        assert ' x ' not in name
     for name, product_id in now_known.items():
         assert saved[name]['product_id'] == product_id
         assert ' x ' not in name
