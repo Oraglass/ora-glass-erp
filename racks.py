@@ -33,12 +33,14 @@ _PACKED_NOTE = re.compile(r'^Packed on (.+)\.$')
 _REUSE_NOTE = re.compile(r'packing list (\S+)')
 AT_ORA = 'at_ora'
 PACKED = 'packed'
+ON_TRUCK = 'on_truck'
 AT_CUSTOMER = 'at_customer'
 RETURNED = 'returned'
 DAMAGED = 'damaged'
 STATUS_LABELS = {
     AT_ORA: 'At Ora Glass',
     PACKED: 'Packed / allocated to customer',
+    ON_TRUCK: 'On the truck',
     AT_CUSTOMER: 'At customer',
     RETURNED: 'Returned',
     DAMAGED: 'Damaged',
@@ -186,6 +188,8 @@ def _location_of(row):
     status = (row or {}).get('status')
     if status == AT_CUSTOMER:
         return (row or {}).get('customer_name') or 'Customer'
+    if status == ON_TRUCK:
+        return 'On the truck'
     return 'Ora Glass'
 
 
@@ -772,17 +776,107 @@ def backfill_from_orders(orders, user=None):
     return _mutate(change)
 
 
+def _driver_outbound_scan(user, method):
+    """A typed or gun scan by a driver moves a packed rack. A camera preview does not."""
+    role = str((user or {}).get('role') or '').strip().lower()
+    return role == 'driver' and method in {'typed', 'gun'}
+
+
+def _mark_pickup(row, user, moment, method):
+    """Packed at Ora Glass → on the truck. The customer allocation stays."""
+    holder_id = row.get('customer_id') or ''
+    holder_name = row.get('customer_name') or ''
+    before = _location_of(row)
+    row['status'] = ON_TRUCK
+    row['since'] = ''
+    row['shipment_number'] = row.get('packing_number') or f"DRIVER-{row.get('number') or ''}"
+    event = _event(
+        'picked_up', user, moment,
+        customer_id=holder_id,
+        customer_name=holder_name,
+        customer_before_id=holder_id,
+        customer_before_name=holder_name,
+        customer_after_id=holder_id,
+        customer_after_name=holder_name,
+        location_before=before,
+        location_after='On the truck',
+        order_id=row.get('order_id'),
+        shipment_number=row.get('shipment_number') or '',
+        packing_number=row.get('packing_number') or '',
+        scan_method=method,
+        note='Picked up onto the truck.',
+    )
+    row.setdefault('history', []).append(event)
+    return event
+
+
+def _mark_delivery(row, user, moment, method):
+    """On the truck → at the allocated customer. The stay starts on this day."""
+    holder_id = row.get('customer_id') or ''
+    holder_name = row.get('customer_name') or ''
+    when = _stamp(moment)[:10]
+    before = _location_of(row)
+    row['status'] = AT_CUSTOMER
+    row['since'] = when
+    row['shipment_number'] = row.get('shipment_number') or row.get('packing_number') or f"DRIVER-{row.get('number') or ''}"
+    event = _event(
+        'delivered', user, moment,
+        customer_id=holder_id,
+        customer_name=holder_name,
+        customer_before_id=holder_id,
+        customer_before_name=holder_name,
+        customer_after_id=holder_id,
+        customer_after_name=holder_name,
+        location_before=before,
+        location_after=holder_name or 'Customer',
+        order_id=row.get('order_id'),
+        shipment_number=row.get('shipment_number') or '',
+        packing_number=row.get('packing_number') or '',
+        scan_method=method,
+        note=f'Delivered to {holder_name or "the customer"}.',
+    )
+    row['delivered_at'] = event['at']
+    row.setdefault('history', []).append(event)
+    return event
+
+
+def _shipment_job(row, step, moment):
+    return {
+        'step': step,
+        'order_id': row.get('order_id'),
+        'rack': str(row.get('number') or ''),
+        'packing_number': row.get('packing_number') or '',
+        'date': _stamp(moment)[:10],
+    }
+
+
 def record_scan(raw, user, scan_method='', moment=None):
-    """Keep a scan on the rack. An unknown number does not create a rack."""
+    """Keep a scan on the rack. A driver's typed scan of a packed rack moves it.
+
+    The first typed scan picks the rack up onto the truck. The next one delivers
+    it to the customer it was packed for. A camera scan only logs. An unknown
+    number does not create a rack.
+    """
     if not rack_key(raw):
         return False
     method = _scan_method(scan_method) or 'typed'
+    job = {}
 
     def change(racks):
         number = stored_rack_number(racks, raw)
         row = racks.get(number)
         if not isinstance(row, dict):
             return False
+        if _driver_outbound_scan(user, method) and row.get('status') == PACKED and row.get('customer_id'):
+            _mark_pickup(row, user, moment, method)
+            job.update(_shipment_job(row, 'pickup', moment))
+            racks[number] = row
+            return 'pickup'
+        if _driver_outbound_scan(user, method) and row.get('status') == ON_TRUCK and row.get('customer_id'):
+            _mark_delivery(row, user, moment, method)
+            job.update(_shipment_job(row, 'delivery', moment))
+            racks[number] = row
+            return 'delivery'
         place = _location_of(row)
         row.setdefault('history', []).append(_event(
             'scanned', user, moment,
@@ -803,7 +897,209 @@ def record_scan(raw, user, scan_method='', moment=None):
         racks[number] = row
         return True
 
-    return _mutate(change)
+    result = _mutate(change)
+    if job:
+        _sync_driver_shipment(job)
+    return result
+
+
+def _rack_pack_lines(order, rack_number):
+    """Packed serials on this rack. Does not rebuild product names."""
+    wanted = str(rack_number or '').strip()
+    lines = []
+    for entry in (order or {}).get('packing_lists') or []:
+        if not isinstance(entry, dict) or not entry.get('current', True):
+            continue
+        racks = [str(entry.get('rack') or '').strip()]
+        racks.extend(str(item).strip() for item in (entry.get('racks') or []) if str(item).strip())
+        if wanted not in racks:
+            continue
+        for line in entry.get('lines') or []:
+            if not isinstance(line, dict):
+                continue
+            try:
+                serial = int(line.get('serial'))
+                qty = int(line.get('qty') or 0)
+            except (TypeError, ValueError):
+                continue
+            if qty > 0:
+                lines.append({'serial': serial, 'qty': qty, 'index': serial})
+    return lines
+
+
+def _shipment_mentions_rack(shipment, rack_number):
+    text = str((shipment or {}).get('rack') or '')
+    parts = [part.strip() for part in text.replace(';', ',').split(',') if part.strip()]
+    return str(rack_number) in parts
+
+
+def _sync_driver_shipment(job):
+    """Make the order shipment match a driver pickup or delivery. No invoice is created."""
+    if not isinstance(job, dict) or not job.get('order_id'):
+        return
+    from storage import update_order
+    step = job.get('step')
+    rack_number = str(job.get('rack') or '')
+    day = str(job.get('date') or '')[:10]
+
+    def mutator(order):
+        shipments = [row for row in (order.get('shipments') or []) if isinstance(row, dict)]
+        match = next((row for row in shipments if row.get('source') == 'driver_scan' and _shipment_mentions_rack(row, rack_number)), None)
+        if match is None and step == 'delivery':
+            match = next((row for row in reversed(shipments) if _shipment_mentions_rack(row, rack_number)), None)
+        if step == 'pickup':
+            if match:
+                return order, None
+            number = str(job.get('packing_number') or '') or f'DRIVER-{rack_number}'
+            if any(row.get('number') == number for row in shipments):
+                number = f'DRIVER-{rack_number}-{day}'
+            shipments.append({
+                'id': max([row.get('id') or 0 for row in shipments] or [0]) + 1,
+                'number': number,
+                'date': day,
+                'rack': rack_number,
+                'truck_plate': '',
+                'notes': 'Recorded from the driver pickup scan.',
+                'lines': _rack_pack_lines(order, rack_number),
+                'invoiced': False,
+                'status': 'shipped',
+                'source': 'driver_scan',
+            })
+            order['shipments'] = shipments
+            return order, None
+        if step == 'delivery' and match and str(match.get('status') or '').lower() != 'delivered':
+            match['status'] = 'delivered'
+            match['delivered_on'] = str(job.get('delivered_on') or day)[:10]
+            order['shipments'] = shipments
+            return order, None
+        return order, None
+
+    update_order(job.get('order_id'), mutator)
+
+
+def _logged_driver_scan(event):
+    if not isinstance(event, dict) or event.get('action') != 'scanned':
+        return False
+    if str(event.get('user_role') or '').strip().lower() != 'driver':
+        return False
+    return _scan_method(event.get('scan_method')) in {'typed', 'gun'}
+
+
+def _convert_logged_scan(event, row, step):
+    """Rewrite a logged scan into the pickup or delivery it should have been."""
+    holder_id = row.get('customer_id') or event.get('customer_id') or ''
+    holder_name = row.get('customer_name') or event.get('customer_name') or ''
+    method = _scan_method(event.get('scan_method')) or 'typed'
+    event['scan_method'] = method
+    event['customer_id'] = holder_id
+    event['customer_name'] = holder_name
+    event['customer_before_id'] = holder_id
+    event['customer_before_name'] = holder_name
+    event['customer_after_id'] = holder_id
+    event['customer_after_name'] = holder_name
+    event['packing_number'] = event.get('packing_number') or row.get('packing_number') or ''
+    event['order_id'] = event.get('order_id') or row.get('order_id')
+    if step == 'pickup':
+        event['action'] = 'picked_up'
+        event['note'] = 'Picked up onto the truck.'
+        event['location_before'] = 'Ora Glass'
+        event['location_after'] = 'On the truck'
+        row['shipment_number'] = row.get('packing_number') or f"DRIVER-{row.get('number') or ''}"
+        return
+    row['shipment_number'] = row.get('shipment_number') or row.get('packing_number') or f"DRIVER-{row.get('number') or ''}"
+    event['action'] = 'delivered'
+    event['note'] = f'Delivered to {holder_name or "the customer"}.'
+    event['location_before'] = 'On the truck'
+    event['location_after'] = holder_name or 'Customer'
+    row['delivered_at'] = event.get('at') or ''
+    row['since'] = str(event.get('at') or '')[:10]
+
+
+def apply_logged_driver_scans(row):
+    """Replay typed driver scans that were stored without moving the rack.
+
+    The first one after packing is the pickup onto the truck. The next one is
+    the delivery to that customer. Returns the shipment step still needed, or ''.
+    """
+    if not isinstance(row, dict):
+        return ''
+    phase = 'ora'
+    pending = ''
+    for event in row.get('history') or []:
+        if not isinstance(event, dict):
+            continue
+        action = event.get('action')
+        if action == 'packed':
+            phase = 'packed'
+        elif action == 'delivered':
+            phase = 'customer'
+        elif action == 'picked_up' and event.get('location_after') == 'On the truck':
+            phase = 'truck'
+        elif action in {'picked_up', 'returned'}:
+            phase = 'ora'
+        elif _logged_driver_scan(event) and phase == 'packed':
+            _convert_logged_scan(event, row, 'pickup')
+            phase = 'truck'
+            pending = 'pickup'
+        elif _logged_driver_scan(event) and phase == 'truck':
+            _convert_logged_scan(event, row, 'delivery')
+            phase = 'customer'
+            pending = 'delivery'
+    if phase == 'truck':
+        row['status'] = ON_TRUCK
+        row['since'] = ''
+    elif phase == 'customer' and row.get('customer_id'):
+        row['status'] = AT_CUSTOMER
+        if not row.get('since'):
+            row['since'] = str(row.get('delivered_at') or '')[:10]
+    return pending
+
+
+def backfill_driver_scans():
+    """Correct racks whose driver scans were only logged. Safe to run more than once."""
+    jobs = []
+
+    def change(racks):
+        for number, row in list(racks.items()):
+            if not isinstance(row, dict):
+                continue
+            before = [
+                (item.get('action'), item.get('note'))
+                for item in (row.get('history') or []) if isinstance(item, dict)
+            ]
+            status = row.get('status')
+            pending = apply_logged_driver_scans(row)
+            after = [
+                (item.get('action'), item.get('note'))
+                for item in (row.get('history') or []) if isinstance(item, dict)
+            ]
+            if pending or after != before or row.get('status') != status:
+                racks[number] = row
+                if pending:
+                    pickup_on = ''
+                    delivered_on = ''
+                    for item in row.get('history') or []:
+                        if not isinstance(item, dict):
+                            continue
+                        if item.get('action') == 'picked_up' and item.get('location_after') == 'On the truck':
+                            pickup_on = str(item.get('at') or '')[:10]
+                        elif item.get('action') == 'delivered':
+                            delivered_on = str(item.get('at') or '')[:10]
+                    jobs.append({
+                        'step': 'delivery' if row.get('status') == AT_CUSTOMER else 'pickup',
+                        'order_id': row.get('order_id'),
+                        'rack': str(row.get('number') or number),
+                        'packing_number': row.get('packing_number') or '',
+                        'date': pickup_on or delivered_on,
+                        'delivered_on': delivered_on or pickup_on,
+                    })
+        return True
+
+    _mutate(change)
+    for job in jobs:
+        if job.get('step') == 'delivery':
+            _sync_driver_shipment(dict(job, step='pickup', date=job.get('date')))
+        _sync_driver_shipment(job)
 
 
 def check_scan(racks, raw, customer_id='', already=None):
@@ -833,6 +1129,17 @@ def check_scan(racks, raw, customer_id='', already=None):
     holder_name = row.get('customer_name') or ''
     at_customer = row.get('status') == AT_CUSTOMER and bool(holder_id)
     packed_for_customer = row.get('status') == PACKED and bool(holder_id)
+    on_truck = row.get('status') == ON_TRUCK and bool(holder_id)
+    if on_truck:
+        return {
+            'result': 'needs_delivery',
+            'rack': rack,
+            'raw': raw_text,
+            'message': f'On the truck. This scan delivers it to {holder_name or "the customer"}.',
+            'customer_id': holder_id,
+            'customer_name': holder_name,
+            'name': row.get('name') or '',
+        }
     if not at_customer and not packed_for_customer:
         where = STATUS_LABELS.get(row.get('status'), 'Ora Glass')
         return {
@@ -934,6 +1241,7 @@ def confirm_pickup(numbers, customer_id, customer_name, truck_plate, user, momen
     """
     chosen = methods or {}
     flagged = damage if isinstance(damage, dict) else {}
+    jobs = []
 
     def _info_for(mapping, number):
         if not isinstance(mapping, dict):
@@ -972,6 +1280,12 @@ def confirm_pickup(numbers, customer_id, customer_name, truck_plate, user, momen
             number = verdict['rack']
             row = racks[number]
             acted = _now(moment)
+            if row.get('status') == ON_TRUCK:
+                _mark_delivery(row, user, acted, _scan_method(_info_for(chosen, number) or chosen.get(number)) or 'typed')
+                jobs.append(_shipment_job(row, 'delivery', acted))
+                racks[number] = row
+                moved.append(number)
+                continue
             if verdict['result'] == 'needs_delivery':
                 _record_auto_delivery(row, user, acted)
                 logging.getLogger('ora_glass.racks').info(
@@ -1057,6 +1371,8 @@ def confirm_pickup(numbers, customer_id, customer_name, truck_plate, user, momen
         return {'moved': moved, 'already': already, 'skipped': skipped, 'reports': reports}
 
     result = _mutate(change)
+    for job in jobs:
+        _sync_driver_shipment(job)
     drafts = (result or {}).get('reports') or []
     if drafts:
         result['reports'] = _store_damage_reports(drafts)
@@ -1395,6 +1711,9 @@ def lifetime_stats(row, today=None):
     if status == AT_CUSTOMER:
         current_days = _days_since((row or {}).get('since'), today)
         current_location = (row or {}).get('customer_name') or 'Customer'
+    elif status == ON_TRUCK:
+        current_days = None
+        current_location = 'On the truck'
     else:
         current_days = None
         current_location = 'Ora Glass'

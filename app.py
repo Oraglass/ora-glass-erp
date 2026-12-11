@@ -2880,6 +2880,7 @@ def rack_detail(rack_number):
         return forbidden()
     import racks as rack_book
     rack_book.backfill_from_orders(load_orders(), user)
+    rack_book.backfill_driver_scans()
     number = str(rack_number or '').strip()
     row = rack_book.load_rows().get(number)
     if not isinstance(row, dict):
@@ -2911,6 +2912,7 @@ def rack_list():
         return json_error('Access denied', 403)
     import racks as rack_book
     rack_book.backfill_from_orders(load_orders(), user)
+    rack_book.backfill_driver_scans()
     rows = rack_book.visible_rows(
         rack_book.load_rows(), user,
         status=clean_text(request.args.get('status'), 40),
@@ -2948,7 +2950,13 @@ def rack_check():
         rack_book.load_rows(), data.get('text'), customer_id, data.get('already') or [],
     )
     if verdict.get('rack'):
-        rack_book.record_scan(verdict.get('rack'), user, data.get('scan_method'))
+        recorded = rack_book.record_scan(verdict.get('rack'), user, data.get('scan_method'))
+        if recorded == 'pickup':
+            verdict['result'] = 'ok'
+            verdict['message'] = 'Picked up onto the truck.'
+        elif recorded == 'delivery':
+            verdict['result'] = 'ok'
+            verdict['message'] = 'Delivered to ' + (verdict.get('customer_name') or 'the customer') + '.'
     return jsonify(verdict)
 
 
