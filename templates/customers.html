@@ -199,6 +199,9 @@ td.actions{width:11rem}
 <div class="form-group"><label><input type="checkbox" id="c-rack-show"> Show overdue rack alert to customer</label>
 <p class="help">When on, this company's users see only their own overdue racks. Default off. Admin only.</p>
 </div>
+<div class="form-group"><label><input type="checkbox" id="c-qb-manual"> Invoice in QuickBooks manually (temporary)</label>
+<p class="help">Temporary. When on, staff can mark this company's orders invoiced in QuickBooks instead of creating the invoice here. Default off. Open Windows is on until you turn it off. Orders already marked stay marked. New orders go back to normal ERP invoicing. Admin only.</p>
+</div>
 </div>
 {% endif %}
 <div id="account-panel" hidden>
@@ -339,6 +342,8 @@ function openModal(customer) {
   if (rackAlert) rackAlert.value = customer && customer.rack_alert_days ? customer.rack_alert_days : 14;
   const rackShow = document.getElementById('c-rack-show');
   if (rackShow) rackShow.checked = customer ? !!customer.show_overdue_racks : false;
+  const qbManual = document.getElementById('c-qb-manual');
+  if (qbManual) qbManual.checked = customer ? !!customer.qb_manual_invoicing : false;
   document.getElementById('c-status').value = customer ? (customer.status || 'active') : 'active';
   document.getElementById('c-credit').checked = customer ? !!customer.credit_approved : false;
   renderAccounts(customer);
@@ -392,6 +397,8 @@ function payload() {
   if (rackAlert) body.rack_alert_days = rackAlert.value;
   const rackShow = document.getElementById('c-rack-show');
   if (rackShow) body.show_overdue_racks = rackShow.checked;
+  const qbManual = document.getElementById('c-qb-manual');
+  if (qbManual) body.qb_manual_invoicing = qbManual.checked;
   if (!document.getElementById('c-id').value) {
     body.pst_number = document.getElementById('c-pst-number').value;
     body.qst_number = document.getElementById('c-qst-number').value;

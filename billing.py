@@ -349,6 +349,8 @@ def open_receivables(customer_id, currency, orders, invoices, payments, exclude_
             continue
         if order.get('invoice_id') or order.get('id') in invoiced_orders:
             continue
+        if isinstance(order.get('qb_manual'), dict) and order['qb_manual'].get('at'):
+            continue
         if order_status(order) not in OPEN_ORDER_STATUSES:
             continue
         if order.get('remake') and not order.get('charge_customer'):
