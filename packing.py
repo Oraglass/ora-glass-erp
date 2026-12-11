@@ -1635,6 +1635,128 @@ def split_signature(plan):
     return (tuple(sorted(matched)), pile((plan or {}).get('legacy')), pile((plan or {}).get('ambiguous')))
 
 
+def _mm_number(value):
+    if value in (None, ''):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if abs(number - round(number)) < 0.05:
+        return int(round(number))
+    return round(number, 2)
+
+
+def _packing_row_view(row):
+    """One glass row in a form that can be compared across two uploads."""
+    if not isinstance(row, dict):
+        return None
+    serial = row.get('packing_serial', row.get('serial'))
+    try:
+        serial = int(serial)
+    except (TypeError, ValueError):
+        serial = str(serial or '').strip()
+    try:
+        qty = int(row.get('qty') or 0)
+    except (TypeError, ValueError):
+        qty = 0
+    return {
+        'serial': serial,
+        'qty': qty,
+        'floor': str(row.get('floor') or '').strip().upper(),
+        'width_mm': _mm_number(row.get('width_mm')),
+        'height_mm': _mm_number(row.get('height_mm')),
+        'description': re.sub(r'\s+', ' ', str(row.get('description') or '')).strip().casefold(),
+    }
+
+
+def _rows_for_compare(entry):
+    """Saved rows, and whether every field was stored (not only the serial and quantity)."""
+    source = entry.get('source_rows') if isinstance(entry, dict) else None
+    if isinstance(source, list) and source:
+        return [row for row in (_packing_row_view(item) for item in source) if row], True
+    rows = []
+    for key in ('lines', 'legacy_lines', 'ambiguous_lines'):
+        for line in (entry or {}).get(key) or []:
+            viewed = _packing_row_view(line)
+            if viewed and viewed['qty'] > 0:
+                rows.append(viewed)
+    return rows, False
+
+
+def _same_row(old, new, strict):
+    if old['serial'] != new['serial'] or old['qty'] != new['qty']:
+        return False
+    if strict or (old['floor'] and new['floor']):
+        if old['floor'] != new['floor']:
+            return False
+    if strict or (old['width_mm'] is not None and new['width_mm'] is not None):
+        if old['width_mm'] != new['width_mm'] or old['height_mm'] != new['height_mm']:
+            return False
+    if strict or (old['description'] and new['description']):
+        if old['description'] != new['description']:
+            return False
+    return True
+
+
+def _row_changes(old, new):
+    fields = []
+    if old['qty'] != new['qty']:
+        fields.append('qty')
+    if old['floor'] != new['floor'] and (old['floor'] or new['floor']):
+        fields.append('floor')
+    if (old['width_mm'], old['height_mm']) != (new['width_mm'], new['height_mm']) and (
+        old['width_mm'] is not None or new['width_mm'] is not None
+    ):
+        fields.append('size')
+    if old['description'] != new['description'] and (old['description'] or new['description']):
+        fields.append('build')
+    return fields
+
+
+def packing_content_diff(entry, parsed):
+    """None when this upload is the same list. Otherwise the job, rack, and line changes."""
+    old_rows, strict = _rows_for_compare(entry or {})
+    new_rows = [row for row in (_packing_row_view(item) for item in (parsed or {}).get('rows') or []) if row and row['qty'] > 0]
+    old_job = _fold_code((entry or {}).get('project'))
+    new_job = _fold_code((parsed or {}).get('project') or (parsed or {}).get('job'))
+    old_rack = str((entry or {}).get('rack') or '').strip()
+    new_rack = str((parsed or {}).get('rack') or '').strip()
+    old_racks = sorted(str(number).strip() for number in ((entry or {}).get('racks') or []) if str(number or '').strip())
+    new_racks = sorted(str(number).strip() for number in ((parsed or {}).get('racks') or []) if str(number or '').strip())
+    if not new_racks and new_rack:
+        new_racks = [new_rack]
+    if not old_racks and old_rack:
+        old_racks = [old_rack]
+    job = None
+    if old_job != new_job and (old_job or new_job):
+        job = {'old': (entry or {}).get('project') or '', 'new': (parsed or {}).get('project') or (parsed or {}).get('job') or ''}
+    rack = None
+    if old_racks != new_racks:
+        rack = {'old': ', '.join(old_racks), 'new': ', '.join(new_racks)}
+    used = set()
+    changed = []
+    removed = []
+    for old in old_rows:
+        match = None
+        for index, new in enumerate(new_rows):
+            if index in used or new['serial'] != old['serial']:
+                continue
+            match = index
+            break
+        if match is None:
+            removed.append(old)
+            continue
+        used.add(match)
+        fields = _row_changes(old, new_rows[match]) if not _same_row(old, new_rows[match], strict) else []
+        if fields:
+            changed.append({'serial': old['serial'], 'fields': fields, 'old': old, 'new': new_rows[match]})
+    added = [row for index, row in enumerate(new_rows) if index not in used]
+    if not job and not rack and not added and not removed and not changed:
+        return None
+    return {'job': job, 'rack': rack, 'added': added, 'removed': removed, 'changed': changed}
+
+
 _COLUMN_ALIASES = {
     'serial': ('serial number', 'serial', 'sn', 's/n'),
     'qty': ('quantity', 'qty', 'pcs', 'pieces', 'packed', 'packed qty'),

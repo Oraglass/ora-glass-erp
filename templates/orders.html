@@ -1696,9 +1696,38 @@ async function loadCustomers() {
   }).join('');
   if (rows.some(row => row.id === current)) select.value = current;
 }
+function packingDiff(preview) {
+  const diff = (preview || {}).differences || {};
+  const bits = [];
+  if (diff.job) bits.push('<li>Job: ' + esc(diff.job.old || '') + ' → ' + esc(diff.job.new || '') + '</li>');
+  if (diff.rack) bits.push('<li>Rack: ' + esc(diff.rack.old || '') + ' → ' + esc(diff.rack.new || '') + '</li>');
+  (diff.added || []).forEach(row => bits.push('<li>Added row ' + esc(row.serial) + ' · qty ' + esc(row.qty) + (row.floor ? ' · ' + esc(row.floor) : '') + '</li>'));
+  (diff.removed || []).forEach(row => bits.push('<li>Removed row ' + esc(row.serial) + ' · qty ' + esc(row.qty) + '</li>'));
+  (diff.changed || []).forEach(row => {
+    const fields = (row.fields || []).filter(name => name !== 'qty');
+    const qty = (row.old || {}).qty === (row.new || {}).qty ? '' : ' · qty ' + esc((row.old || {}).qty) + ' → ' + esc((row.new || {}).qty);
+    bits.push('<li>Changed row ' + esc(row.serial) + (fields.length ? ' · ' + esc(fields.join(', ')) : '') + qty + '</li>');
+  });
+  (preview.effect || []).forEach(row => {
+    const status = row.status_before === row.status_after ? row.status_before : (row.status_before + ' → ' + row.status_after);
+    bits.push('<li>' + esc(row.company) + ' / ' + esc(row.project) + ' · packed ' + esc(row.packed_before) + '/' + esc(row.ordered) + ' → ' + esc(row.packed_after) + '/' + esc(row.ordered) + ' · ' + esc(status) + '</li>');
+  });
+  return bits.length ? '<ul>' + bits.join('') + '</ul>' : '';
+}
 function renderPackingReview(payload) {
   const box = document.getElementById('packing-review');
   if (!box) return;
+  const results = (payload.results || []).map(row => {
+    if (row.kind === 'unchanged') return '<p class="note" id="packing-unchanged">' + esc(row.message) + '</p>';
+    if (row.kind === 'error') return '<p class="error" id="packing-error">' + esc(row.filename ? row.filename + ': ' : '') + esc(row.message || 'The packing list was not saved.') + '</p>';
+    if (row.kind !== 'changed') return '';
+    const warnings = ((row.preview || {}).warnings || []).map(item => '<p class="error">' + esc(item.message) + '</p>').join('');
+    return '<div class="pack-match" id="packing-change-' + esc(row.id) + '"><p><strong>' + esc(row.number || row.filename || 'Packing list') + ' is already uploaded, and this file is different.</strong></p>'
+      + packingDiff(row.preview)
+      + warnings
+      + '<div class="actions"><button type="button" class="btn small" data-replace="' + esc(row.id) + '" data-number="' + esc(row.number) + '">Replace with new version</button> '
+      + '<button type="button" class="btn small secondary" data-cancel-replace="' + esc(row.id) + '">Cancel</button></div></div>';
+  }).join('');
   const saved = (payload.saved || []).map(row => '<li>Saved on ' + esc(row.company) + ' / ' + esc(row.project) + ' · ' + esc(row.pack_status_label || 'Not packed') + ' · BO ' + esc((row.totals || {}).bo) + (row.legacy_count ? ' · Legacy / not in ERP: ' + esc(row.legacy_count) : '') + (row.ambiguous_count ? ' · Needs review: ' + esc(row.ambiguous_count) : '') + ((row.unmatched || []).length ? ' · Needs review: ' + (row.unmatched || []).map(item => esc(item.serial == null ? 'none' : item.serial)).join(', ') : '') + '</li>').join('');
   const review = (payload.review || []).map(row => {
     const orders = row.customer_locked ? (row.choices || []) : (row.orders || []);
@@ -1711,7 +1740,7 @@ function renderPackingReview(payload) {
       + '<select data-inbox="' + esc(row.id) + '" aria-label="Order for ' + esc(row.filename || 'packing list') + '">' + (choices || '<option value="">Choose an order</option>') + '</select>'
       + '<button type="button" class="btn small" data-assign="' + esc(row.id) + '">Save on this order</button></div></div>';
   }).join('');
-  box.innerHTML = (saved ? '<ul class="pack-list">' + saved + '</ul>' : '') + review;
+  box.innerHTML = results + (saved ? '<ul class="pack-list">' + saved + '</ul>' : '') + review;
 }
 async function loadPacking() {
   if (!STAFF) return;
@@ -1728,7 +1757,8 @@ async function loadPacking() {
     box.innerHTML = '<ul class="pack-list">' + groups.map(group => '<li><a href="/orders/' + esc(group.order_id) + '">' + esc(group.company) + ' / ' + esc(group.project) + '</a> · ' + esc(group.pack_status_label || 'Not packed') + ' · Ordered ' + esc((group.totals || {}).ordered || 0) + ' · Packed ' + esc((group.totals || {}).packed || 0) + ' · BO ' + esc((group.totals || {}).bo || 0) + '</li>').join('') + '</ul>';
   }
   if (!review) return;
-  if ((body.inbox || []).length) renderPackingReview({saved: [], review: body.inbox});
+  const pending = (body.pending || []).map(row => Object.assign({kind: 'changed'}, row));
+  if ((body.inbox || []).length || pending.length) renderPackingReview({saved: [], review: body.inbox, results: pending});
   else review.innerHTML = '';
 }
 async function load() {
@@ -1936,8 +1966,11 @@ if (packingForm) {
     Array.from(input.files).forEach(file => body.append('files', file));
     const res = await fetch('/api/packing-lists', {method: 'POST', body});
     const payload = await res.json().catch(() => ({}));
-    if (!res.ok) { alert(payload.error || 'The packing lists were not saved'); return; }
     input.value = '';
+    if (!res.ok) {
+      renderPackingReview({results: [{kind: 'error', message: payload.error || 'The packing lists were not saved'}]});
+      return;
+    }
     await load();
     renderPackingReview(payload);
   });
@@ -1953,6 +1986,35 @@ if (packingForm) {
     select.value = '';
   });
   document.getElementById('packing-review').addEventListener('click', async event => {
+    const replace = event.target.closest('[data-replace]');
+    if (replace) {
+      const number = replace.getAttribute('data-number') || 'this packing list';
+      if (!window.confirm('Replace ' + number + ' with the new version? The previous version is removed, not added on top.')) return;
+      const res = await fetch('/api/packing-lists/replace', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({id: Number(replace.getAttribute('data-replace')), confirm: true})
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        renderPackingReview({results: [{kind: 'error', message: payload.error || 'The new version was not saved.'}]});
+        return;
+      }
+      await load();
+      const warnings = (payload.warnings || []).map(item => ({kind: 'error', message: item.message}));
+      renderPackingReview({results: [{kind: 'unchanged', message: payload.message}].concat(warnings), saved: payload.saved || []});
+      return;
+    }
+    const cancel = event.target.closest('[data-cancel-replace]');
+    if (cancel) {
+      const res = await fetch('/api/packing-lists/pending/' + encodeURIComponent(cancel.getAttribute('data-cancel-replace')), {method: 'DELETE'});
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        renderPackingReview({results: [{kind: 'error', message: payload.error || 'The replacement could not be cancelled.'}]});
+        return;
+      }
+      load();
+      return;
+    }
     const button = event.target.closest('[data-assign]');
     if (!button) return;
     const inboxId = button.getAttribute('data-assign');

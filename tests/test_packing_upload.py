@@ -153,8 +153,12 @@ def test_upload_matches_serial_qty_ignores_spec_and_recalculates_backorder(clien
 
     replaced = _upload(client, 'xf1-again.txt', SERIAL_LIST.replace('1\n1\n', '1\n4\n').encode())
     assert replaced.status_code == 200, replaced.get_json()
-    assert replaced.get_json()['saved'][0]['pack_status'] == 'packed'
-    assert replaced.get_json()['saved'][0]['totals']['bo'] == 0
+    change = next(row for row in replaced.get_json()['results'] if row['kind'] == 'changed')
+    assert change['number'] == 'XF1'
+    confirmed = client.post('/api/packing-lists/replace', json={'id': change['id'], 'confirm': True})
+    assert confirmed.status_code == 200, confirmed.get_json()
+    assert confirmed.get_json()['saved'][0]['pack_status'] == 'packed'
+    assert confirmed.get_json()['saved'][0]['totals']['bo'] == 0
     packed = client.get('/api/orders/1').get_json()
     assert packed['pack_status'] == 'packed'
     assert len(packed['packing_history']) == 1
@@ -165,6 +169,9 @@ def test_upload_matches_serial_qty_ignores_spec_and_recalculates_backorder(clien
         ['Harbor Glass Inc', 'Lobby', 'PO-9', 'XF2', '2026-10-30', 'R2', 2, 1, 'W02', 'one left on the rack'],
     ]))
     # qty 0 row is skipped by the table parser, so only serial 2 qty 1 remains
+    assert reduced.status_code == 200, reduced.get_json()
+    again_change = next(row for row in reduced.get_json()['results'] if row['kind'] == 'changed')
+    reduced = client.post('/api/packing-lists/replace', json={'id': again_change['id'], 'confirm': True})
     assert reduced.status_code == 200, reduced.get_json()
     again = client.get('/api/orders/1').get_json()
     assert again['pack_status'] == 'partial'
