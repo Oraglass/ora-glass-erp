@@ -8386,6 +8386,7 @@ def order_for_viewer(order, user, with_coverage=False):
         'approved_at_display': format_pacific(order.get('approved_at')),
         'date': order.get('date'),
         'currency': order.get('currency') or 'usd',
+        'issuer': _order_books_issuer(order),
         'tier': order.get('tier'),
         'tier_label': tier_label(order.get('tier')) or order.get('tier_label'),
         'status': status,
@@ -11900,8 +11901,29 @@ def _printed_shipment_note(value):
     return note
 
 
+def _order_books_issuer(order):
+    """The company an order's invoice uses when the order does not name one."""
+    stored = str((order or {}).get('issuer') or '').strip().lower()
+    if stored in {'us', 'ca'}:
+        return stored
+    return 'ca' if str((order or {}).get('currency') or 'usd').lower() == 'cad' else 'us'
+
+
+def _invoice_project(invoice):
+    """The job name on an invoice. A linked order supplies it when the invoice has none."""
+    project = str((invoice or {}).get('project') or '').strip()
+    if project and project != '-':
+        return project
+    order_id = (invoice or {}).get('order_id')
+    if order_id in (None, ''):
+        return ''
+    order = next((row for row in load_orders() if row.get('id') == order_id), None)
+    return str((order or {}).get('project') or '').strip()
+
+
 def _present_invoice(invoice, payments):
     view = dict(invoice)
+    view['project'] = _invoice_project(invoice)
     view['shipment_notes'] = _printed_shipment_note(invoice.get('shipment_notes'))
     view.pop('price_addon_percent', None)
     view['doc_type'] = document_type(invoice)
