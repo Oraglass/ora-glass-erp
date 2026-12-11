@@ -82,8 +82,11 @@ def _six(value):
 
 def dimensions_mm_in(width, height, unit):
     """Both millimetres and inches, whichever unit the line was entered in."""
-    wide = float(width)
-    high = float(height)
+    try:
+        wide = float(width)
+        high = float(height)
+    except (TypeError, ValueError):
+        return None, None, None, None
     if str(unit or 'in').lower() == 'mm':
         width_mm, height_mm = wide, high
     else:
@@ -1444,6 +1447,8 @@ def floor_code(item):
 
 def line_export(item, quantity=None, serial=None, currency=None, fx_rate=None):
     """One production-Excel row. Unit Price is always USD per square foot."""
+    if not isinstance(item, dict):
+        item = {}
     spec = item.get('spec') if isinstance(item.get('spec'), dict) else {}
     identity = excel_identity(item)
     width_mm, height_mm, width_in, height_in = dimensions_mm_in(

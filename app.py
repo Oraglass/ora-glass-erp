@@ -3259,27 +3259,32 @@ def rack_labels():
 def _open_shipment_rows(user):
     rows = []
     for order in orders_visible_to(user, load_orders()):
-        has_packing = bool(order.get('packing_lists'))
-        if not has_packing and order_status(order) not in {'sent', 'made', 'delivered'} and not order.get('shipments'):
+        if not isinstance(order, dict):
             continue
-        progress = shipments.shipment_progress(order)
-        lines = shipments.open_order_lines(order)
-        if not lines:
-            continue
-        ready = sum(int(line.get('ready_to_ship') or 0) for line in lines)
-        rows.append({
-            'id': order.get('id'),
-            'company': order.get('company') or '',
-            'project': order.get('project') or '',
-            'status': order_status(order),
-            'shipping_label': progress['label'],
-            'remaining_pcs': progress['remaining_pcs'],
-            'remaining_sqf': progress['remaining_sqf'],
-            'remaining_value': progress['remaining_value'],
-            'ready_to_ship': ready,
-            'currency': order.get('currency') or 'usd',
-            'lines': lines,
-        })
+        try:
+            has_packing = bool(order.get('packing_lists'))
+            if not has_packing and order_status(order) not in {'sent', 'made', 'delivered'} and not order.get('shipments'):
+                continue
+            progress = shipments.shipment_progress(order)
+            lines = shipments.open_order_lines(order)
+            if not lines:
+                continue
+            ready = sum(int(line.get('ready_to_ship') or 0) for line in lines)
+            rows.append({
+                'id': order.get('id'),
+                'company': order.get('company') or '',
+                'project': order.get('project') or '',
+                'status': order_status(order),
+                'shipping_label': progress['label'],
+                'remaining_pcs': progress['remaining_pcs'],
+                'remaining_sqf': progress['remaining_sqf'],
+                'remaining_value': progress['remaining_value'],
+                'ready_to_ship': ready,
+                'currency': order.get('currency') or 'usd',
+                'lines': lines,
+            })
+        except Exception:
+            logger.exception('Skipped order %s on the open shipments list', order.get('id'))
     rows.sort(key=lambda row: row.get('id') or 0)
     return rows
 
@@ -7980,7 +7985,7 @@ def _packing_lines_for(order, entry):
 def _intercompany_invoiced_by_serial(order):
     linked = {
         row.get('id') for row in load_invoices()
-        if row.get('order_id') == order.get('id') and row.get('kind') == 'intercompany' and not row.get('voided')
+        if isinstance(row, dict) and row.get('order_id') == order.get('id') and row.get('kind') == 'intercompany' and not row.get('voided')
     }
     totals = {}
     for shipment in order.get('shipments') or []:
@@ -7999,7 +8004,7 @@ def _intercompany_invoiced_by_serial(order):
 def _invoice_documents(order, kind):
     rows = []
     for row in load_invoices():
-        if row.get('order_id') != order.get('id') or row.get('voided'):
+        if not isinstance(row, dict) or row.get('order_id') != order.get('id') or row.get('voided'):
             continue
         if document_type(row) != 'invoice':
             continue
@@ -11885,7 +11890,7 @@ def _close_shipment_billing(order, user):
 
 
 def _invoices_visible(user):
-    rows = load_invoices()
+    rows = [row for row in load_invoices() if isinstance(row, dict)]
     if user.get('role') == 'customer':
         customer_id = user.get('customer_id')
         return [row for row in rows if row.get('customer_id') == customer_id]
@@ -13927,9 +13932,9 @@ def financial_overview():
     issuer = clean_text(request.args.get('issuer'), 8).lower()
     if issuer not in {'us', 'ca'}:
         issuer = ''
-    orders = load_orders()
-    invoices = load_invoices()
-    payments = load_payments()
+    orders = [row for row in load_orders() if isinstance(row, dict)]
+    invoices = [row for row in load_invoices() if isinstance(row, dict)]
+    payments = [row for row in load_payments() if isinstance(row, dict)]
     credit = _credit_body(customer, orders, invoices, payments, '', user)
     if issuer:
         credit['by_account'] = [
