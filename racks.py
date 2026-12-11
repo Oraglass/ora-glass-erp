@@ -492,6 +492,31 @@ def current_packing_racks(order):
     return [(number, label, name) for number, (label, name) in found.items()]
 
 
+def _legacy_on_rack(order, number):
+    """Legacy lines and the printed receipt totals when this order holds the receipt."""
+    wanted = str(number or '').strip()
+    for entry in (order or {}).get('packing_lists') or []:
+        if not isinstance(entry, dict) or not entry.get('current', True) or not entry.get('receipt_home'):
+            continue
+        numbers = [
+            str(value).strip()
+            for value in (entry.get('racks') or [])
+            if str(value or '').strip()
+        ]
+        if not numbers and str(entry.get('rack') or '').strip():
+            numbers = [str(entry.get('rack')).strip()]
+        if wanted not in numbers:
+            continue
+        lines = [line for line in (entry.get('legacy_lines') or []) if isinstance(line, dict)]
+        return {
+            'legacy_lines': lines,
+            'receipt_pcs': entry.get('total_pcs'),
+            'receipt_sqft': entry.get('total_sqft'),
+            'receipt_weight': entry.get('weight'),
+        }
+    return None
+
+
 def sync_order_racks(order, user, moment=None):
     """Match rack inventory to the order's current packing lists.
 
@@ -507,6 +532,12 @@ def sync_order_racks(order, user, moment=None):
         for number, (label, name) in wanted.items():
             row = racks.get(number) or _blank(number, name)
             racks[number] = _assign_packed(row, order, number, label, name, actor, moment)
+            receipt = _legacy_on_rack(order, number)
+            if receipt is not None:
+                racks[number]['legacy_lines'] = receipt['legacy_lines']
+                racks[number]['receipt_pcs'] = receipt['receipt_pcs']
+                racks[number]['receipt_sqft'] = receipt['receipt_sqft']
+                racks[number]['receipt_weight'] = receipt['receipt_weight']
         for number, row in list(racks.items()):
             if not isinstance(row, dict) or row.get('order_id') != order_id:
                 continue

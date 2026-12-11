@@ -66,10 +66,15 @@ def _inches(whole, numerator, denominator):
 
 
 def _floor_parts(text):
-    match = _FLOOR.fullmatch(str(text or '').strip())
-    if not match:
-        return str(text or '').strip().upper(), None
-    return match.group(1).upper(), match.group(2)
+    raw = str(text or '').strip().replace("'", '').replace('"', '')
+    match = _FLOOR.fullmatch(raw)
+    if match:
+        return match.group(1).upper(), match.group(2)
+    loose = re.match(r'^([A-Za-z]+\d+)\b', raw)
+    sequence = re.search(r'/\s*(\d+)\s*$', raw)
+    if loose:
+        return loose.group(1).upper(), (sequence.group(1) if sequence else None)
+    return raw.upper(), None
 
 
 def floors_match(order_floor, packing_floor):
@@ -105,7 +110,9 @@ def products_match(order_id, order_name, packing_name):
     return left == right or left in right or right in left
 
 
-_ID_QTY = re.compile(r'^\((\d+)\)\s+(\d+)\b')
+_ID_QTY = re.compile(r'^\((\d+)\)\s+(?:qty\s+)?(\d+)\b', re.I)
+_MM_PAIR = re.compile(r'(?<![\d.])(\d{3,5}(?:\.\d+)?)\s*[xX]\s*(\d{3,5}(?:\.\d+)?)(?![\d.])')
+_FLOOR_ANY = re.compile(r'\b([A-Za-z]+\d+)\b([^/\n]{0,40})?/\s*(\d+)\b')
 _INCH_PREFIX = re.compile(
     r'^(?P<w>\d+(?:\s+\d+\s*/\s*\d+)?)\s+(?P<h>\d+(?:\s+\d+\s*/\s*\d+)?)(?:\s|$)'
 )
@@ -386,11 +393,49 @@ def _fraction_inches(text):
     return _inches(match.group(1), match.group(2), match.group(3))
 
 
+def _find_floor(text):
+    raw = str(text or '').strip()
+    if _FLOOR.fullmatch(raw):
+        return re.sub(r'\s+', ' ', raw).strip()
+    cleaned = raw.replace("'", '').replace('"', '')
+    found = _FLOOR_ANY.search(cleaned)
+    if not found:
+        return ''
+    return f'{found.group(1)}/{found.group(3)}'
+
+
+def _find_mm_size(text):
+    found = _MM_FIND.search(str(text or ''))
+    if found:
+        return float(found.group(1)), float(found.group(2))
+    pair = _MM_PAIR.search(str(text or ''))
+    if pair:
+        return float(pair.group(1)), float(pair.group(2))
+    return None
+
+
+def _description_line(text):
+    raw = str(text or '').strip()
+    if not raw or _FLOOR.fullmatch(raw):
+        return False
+    if _find_floor(raw) and not re.search(r'\d+\s*mm', raw, re.I):
+        return False
+    if _find_mm_size(raw) and not re.search(r'\d+\s*mm\s*[A-Za-z]', raw, re.I):
+        return False
+    if _INCH_PREFIX.match(raw) or _HEADER.search(raw) or _ID_QTY.match(raw):
+        return False
+    if re.match(r'^(total|sold to|job name|rack|sales delivery|customer|project|po)\b', raw, re.I):
+        return False
+    if re.fullmatch(r'\d+', raw):
+        return False
+    return True
+
+
 def _parse_id_qty_lines(cleaned):
     """Production lists print the serial as (1) and the quantity beside it.
 
-    Width and height sit on the neighbouring lines. The wrapped IGU description
-    is kept for reference and is not used to match an order.
+    Width, height, floor, and the IGU build sit on the same line or the
+    neighbouring ones. The build is kept so each row can be matched on its own.
     """
     header = {
         'number': '', 'date': '', 'job': '', 'customer': '', 'project': '', 'po': '',
@@ -442,23 +487,27 @@ def _parse_id_qty_lines(cleaned):
                 break
         width_mm = round(width_in * 25.4, 2) if width_in else None
         height_mm = round(height_in * 25.4, 2) if height_in else None
-        for look in range(index + 1, following):
-            millimetres = _MM_FIND.search(cleaned[look])
-            if not millimetres:
+        floor = _find_floor(cleaned[index])
+        description = []
+        for look in range(index, following):
+            current = cleaned[look]
+            size = _find_mm_size(current)
+            if size and (_MM_FIND.search(current) or not re.search(r'\d+\s*mm\s*[A-Za-z]', current, re.I)):
+                width_mm, height_mm = size
+            found_floor = _find_floor(current)
+            if found_floor and not floor and not re.search(r'\d+\s*mm', current, re.I):
+                floor = found_floor
+            if look == index:
                 continue
-            width_mm = float(millimetres.group(1))
-            height_mm = float(millimetres.group(2))
-            break
-        floor = ''
-        for look in range(index + 1, following):
-            if _FLOOR.fullmatch(cleaned[look]):
-                floor = re.sub(r'\s+', ' ', cleaned[look]).strip()
-                break
+            text = _MM_FIND.sub(' ', current)
+            text = _MM_PAIR.sub(' ', text).strip()
+            if _description_line(text):
+                description.append(text)
         rows.append({
             'serial': serial,
             'qty': qty,
             'floor': floor,
-            'description': '',
+            'description': ' '.join(description).strip(),
             'width_in': None if width_in is None else round(width_in, 4),
             'height_in': None if height_in is None else round(height_in, 4),
             'width_mm': width_mm,
@@ -1298,6 +1347,292 @@ def packing_progress(order):
         'serials': rows,
         'totals': {'ordered': ordered_total, 'packed': packed_total, 'bo': bo_total},
     }
+
+
+def _mm_key(value):
+    number = float(value)
+    if abs(number - round(number)) < 1e-6:
+        return str(int(round(number)))
+    return str(round(number, 2))
+
+
+def build_signature(text):
+    """Glass and spacer thicknesses, in order. Empty when the text is not an IGU build.
+
+    Factory shorthand (6mmSB60 VT T +16SS) and an ERP name (6mm Solarban 60 VT
+    Tempered / 16mm Super Spacer) share a signature when the stack is the same.
+    A shop note such as "substituted glass" has no signature.
+    """
+    raw = re.sub(
+        r'^\s*\d+(?:\.\d+)?(?:\s*\([^)]*\))?\s*-\s*',
+        '',
+        str(text or '').strip(),
+    )
+    if not raw:
+        return ()
+    parts = [part.strip() for part in re.split(r'\s*(?:\+|/)\s*', raw) if part.strip()]
+    if len(parts) < 2:
+        return ()
+    keys = []
+    for part in parts:
+        spacer = bool(re.search(r'SS\b|spacer', part, re.I))
+        millimetres = re.search(r'(\d+(?:\.\d+)?)\s*mm', part, re.I)
+        if not millimetres:
+            millimetres = re.match(r'(\d+(?:\.\d+)?)', part)
+        if not millimetres:
+            continue
+        temper = bool(re.search(r'(?:^|[^A-Za-z])T(?:[^A-Za-z]|$)|temper', part, re.I))
+        keys.append(('s' if spacer else 'g', _mm_key(millimetres.group(1)), bool(temper and not spacer)))
+    if len(keys) < 2:
+        return ()
+    return tuple(keys)
+
+
+def _line_profile(order, entry, item):
+    spec = item.get('spec') if isinstance(item.get('spec'), dict) else {}
+    try:
+        width, height, _width_in, _height_in = production.dimensions_mm_in(
+            spec.get('width'), spec.get('height'), spec.get('unit'),
+        )
+    except (TypeError, ValueError):
+        width = height = None
+    signature = (
+        build_signature(item.get('name'))
+        or build_signature(production.makeup_from_spec(spec))
+        or build_signature(entry.get('product'))
+    )
+    return {
+        'order_id': order.get('id'),
+        'serial': entry['serial'],
+        'floor': entry.get('floor') or '',
+        'width_mm': width,
+        'height_mm': height,
+        'signature': signature,
+    }
+
+
+def _packing_customer_orders(parsed, orders):
+    """Open ERP orders for the customer named on the packing list."""
+    customer_ids = recognized_customer_ids(parsed, orders)
+    chosen = []
+    seen = set()
+    for customer_id in customer_ids:
+        for order in orders_for_customer(customer_id, orders):
+            if order.get('legacy') or order.get('id') in seen:
+                continue
+            seen.add(order.get('id'))
+            chosen.append(order)
+    return chosen
+
+
+def _serial_on_header(row, header):
+    """Use the header order's serial when the piece is the same size and floor.
+
+    A different size is not that serial. That is how a legacy double stays off
+    the triple it was printed beside.
+    """
+    if not header or header.get('legacy'):
+        return None
+    try:
+        serial = int(row.get('serial'))
+    except (TypeError, ValueError):
+        return None
+    catalog = {entry['serial']: entry for entry in serial_catalog(header)}
+    entry = catalog.get(serial)
+    if not entry:
+        return None
+    items = header.get('items') or []
+    item = items[entry['index']] if isinstance(items, list) and entry['index'] < len(items) else {}
+    if not isinstance(item, dict):
+        item = {}
+    profile = _line_profile(header, entry, item)
+    if row.get('width_mm') not in (None, '') and row.get('height_mm') not in (None, ''):
+        try:
+            if not sizes_match(profile['width_mm'], profile['height_mm'], row.get('width_mm'), row.get('height_mm')):
+                return None
+        except (TypeError, ValueError):
+            return None
+    if str(row.get('floor') or '').strip() and not floors_match(profile['floor'], row.get('floor')):
+        return None
+    return entry
+
+
+def allocate_packing_lines(parsed, orders, header=None):
+    """Match each glass row to one ERP line by build, size, and floor.
+
+    Returns None when no row has an IGU build, so a serial-only list keeps the
+    older serial match. A row that fits two lines is ambiguous. A row that fits
+    none stays on the header order only when that serial is the same size.
+    Anything else is legacy and is not given to an order.
+    """
+    rows = []
+    for row in (parsed or {}).get('rows') or []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            qty = int(row.get('qty') or 0)
+        except (TypeError, ValueError):
+            continue
+        if qty <= 0:
+            continue
+        rows.append(row)
+    if not rows or not any(build_signature(row.get('description')) for row in rows):
+        return None
+    profiles = []
+    for order in _packing_customer_orders(parsed, orders):
+        items = order.get('items') or []
+        for entry in serial_catalog(order):
+            item = items[entry['index']] if isinstance(items, list) and entry['index'] < len(items) else {}
+            if not isinstance(item, dict):
+                item = {}
+            profiles.append(_line_profile(order, entry, item))
+    by_order = {}
+    legacy = []
+    ambiguous = []
+    for row in rows:
+        signature = build_signature(row.get('description'))
+        base = {
+            'serial': row.get('serial'),
+            'qty': int(row.get('qty') or 0),
+            'floor': row.get('floor') or '',
+            'description': row.get('description') or '',
+            'width_mm': row.get('width_mm'),
+            'height_mm': row.get('height_mm'),
+            'rack': row.get('rack') or '',
+        }
+        if not signature:
+            hits = []
+        else:
+            hits = []
+        for profile in profiles:
+            if profile['signature'] != signature:
+                continue
+            try:
+                same_size = sizes_match(
+                    profile['width_mm'], profile['height_mm'], row.get('width_mm'), row.get('height_mm'),
+                )
+            except (TypeError, ValueError):
+                same_size = False
+            if not same_size or not floors_match(profile['floor'], row.get('floor')):
+                continue
+            hits.append(profile)
+        if not signature:
+            fallback = _serial_on_header(row, header)
+            if fallback:
+                by_order.setdefault(header.get('id'), []).append({
+                    'serial': fallback['serial'],
+                    'qty': base['qty'],
+                    'floor': base['floor'],
+                    'description': base['description'],
+                    'width_mm': base['width_mm'],
+                    'height_mm': base['height_mm'],
+                    'packing_serial': row.get('serial'),
+                    'rack': base['rack'],
+                })
+            else:
+                legacy.append(dict(base, label='Legacy / not in ERP'))
+            continue
+        if len(hits) == 1:
+            hit = hits[0]
+            by_order.setdefault(hit['order_id'], []).append({
+                'serial': hit['serial'],
+                'qty': base['qty'],
+                'floor': base['floor'],
+                'description': base['description'],
+                'width_mm': base['width_mm'],
+                'height_mm': base['height_mm'],
+                'packing_serial': row.get('serial'),
+                'rack': base['rack'],
+            })
+        elif len(hits) > 1:
+            ambiguous.append(dict(
+                base,
+                reason='More than one order line matches this build, size, and floor.',
+                candidates=[
+                    {'order_id': hit['order_id'], 'serial': hit['serial']}
+                    for hit in hits
+                ],
+            ))
+        else:
+            fallback = _serial_on_header(row, header)
+            if fallback:
+                by_order.setdefault(header.get('id'), []).append({
+                    'serial': fallback['serial'],
+                    'qty': base['qty'],
+                    'floor': base['floor'],
+                    'description': base['description'],
+                    'width_mm': base['width_mm'],
+                    'height_mm': base['height_mm'],
+                    'packing_serial': row.get('serial'),
+                    'rack': base['rack'],
+                })
+            else:
+                legacy.append(dict(base, label='Legacy / not in ERP'))
+    return {'by_order': by_order, 'legacy': legacy, 'ambiguous': ambiguous}
+
+
+def apply_line_assignments(plan, assignments):
+    """Move lines an admin already chose off the legacy and review piles."""
+    if not plan or not assignments:
+        return plan
+    by_order = {key: list(rows) for key, rows in (plan.get('by_order') or {}).items()}
+    legacy = list(plan.get('legacy') or [])
+    ambiguous = list(plan.get('ambiguous') or [])
+    for job in assignments:
+        if not isinstance(job, dict):
+            continue
+        try:
+            packing_serial = int(job.get('packing_serial'))
+            order_id = int(job.get('order_id'))
+            serial = int(job.get('serial'))
+        except (TypeError, ValueError):
+            continue
+        found = None
+        for bucket in (legacy, ambiguous):
+            for index, row in enumerate(bucket):
+                try:
+                    if int(row.get('serial')) == packing_serial:
+                        found = bucket.pop(index)
+                        break
+                except (TypeError, ValueError):
+                    continue
+            if found:
+                break
+        if not found:
+            continue
+        by_order.setdefault(order_id, []).append({
+            'serial': serial,
+            'qty': int(found.get('qty') or job.get('qty') or 0),
+            'floor': found.get('floor') or job.get('floor') or '',
+            'description': found.get('description') or job.get('description') or '',
+            'width_mm': found.get('width_mm'),
+            'height_mm': found.get('height_mm'),
+            'packing_serial': packing_serial,
+            'rack': found.get('rack') or '',
+            'assigned': True,
+        })
+    return {'by_order': by_order, 'legacy': legacy, 'ambiguous': ambiguous}
+
+
+def split_signature(plan):
+    """Comparable shape of a split, so a recompute can leave a correct list alone."""
+    matched = []
+    for order_id, rows in ((plan or {}).get('by_order') or {}).items():
+        for row in rows or []:
+            try:
+                matched.append((int(order_id), int(row.get('serial')), int(row.get('qty') or 0)))
+            except (TypeError, ValueError):
+                continue
+    def pile(rows):
+        found = []
+        for row in rows or []:
+            try:
+                qty = int(row.get('qty') or 0)
+            except (TypeError, ValueError):
+                qty = 0
+            found.append((str(row.get('serial')), qty, str(row.get('floor') or '')))
+        return tuple(sorted(found))
+    return (tuple(sorted(matched)), pile((plan or {}).get('legacy')), pile((plan or {}).get('ambiguous')))
 
 
 _COLUMN_ALIASES = {

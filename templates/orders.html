@@ -225,11 +225,13 @@ details.section > summary h3{display:inline}
 <details class="pack-card" open>
 <summary>Packing lists</summary>
 <form id="packing-upload">
-<p class="note">Upload production packing lists (PDF, Excel, or CSV). Pieces are matched by production serial number and quantity. A different IGU spec does not block the upload. Uploading the same packing list or rack again replaces that rack.</p>
+<p class="note">Upload production packing lists (PDF, Excel, or CSV). Each line is matched to this customer's orders by the IGU build, the size in millimetres, and the floor. A line with no matching order stays on the rack as Legacy / not in ERP and is not invoiced. A line that matches two orders is held for review. Uploading the same packing list or rack again replaces that rack.</p>
 <div class="pack-upload-row">
 <input id="packing-files" type="file" multiple accept=".pdf,.csv,.xlsx,.xlsm,application/pdf,text/csv" aria-label="Packing list files">
 <button class="btn" type="submit">Upload packing lists</button>
+{% if is_admin %}<button type="button" class="btn secondary" id="recompute-packing">Re-match saved packing lists</button>{% endif %}
 </div>
+<p class="note" id="recompute-result" hidden></p>
 <div id="packing-review"></div>
 <div id="packing-projects"></div>
 </form>
@@ -886,8 +888,25 @@ function packingBlock(order) {
     const lines = (list.lines || []).map(line => '<tr><td>' + esc(line.serial) + '</td><td>' + rackMarkup(line.rack, line.rack_known) + '</td><td>' + esc(line.floor || '') + '</td><td>' + esc(line.product || '') + '</td><td class="size">' + displaySize(line.size || '') + '</td><td class="num">' + esc(line.qty) + '</td></tr>').join('');
     const file = list.filename ? ' · <a href="/api/orders/' + encodeURIComponent(order.id) + '/packing-lists/' + encodeURIComponent(list.id) + '/file">' + esc(list.filename) + '</a>' : '';
     const unmatched = STAFF && (list.unmatched || []).length
-      ? '<p class="error">Not matched: ' + (list.unmatched || []).map(row => esc(row.reason || row.serial)).join('; ') + '</p>'
+      ? '<p class="error">Needs review: ' + (list.unmatched || []).map(row => esc(row.reason || row.serial)).join('; ') + '</p>'
       : '';
+    const receipt = (list.total_pcs != null || list.total_sqft != null || list.weight != null)
+      ? '<p class="note">Receipt ' + (list.total_pcs != null ? esc(list.total_pcs) + ' pcs' : '') + (list.total_sqft != null ? ' · ' + esc(list.total_sqft) + ' sq ft' : '') + (list.weight != null ? ' · ' + esc(list.weight) + ' lb' : '') + '. This count includes legacy glass.</p>'
+      : '';
+    const assignChoices = (order.assign_orders || []).map(row => '<option value="' + esc(row.id) + '">' + esc(row.id) + ' ' + esc(row.project || row.company || '') + '</option>').join('');
+    const extraTable = (kind, title, rows) => {
+      if (!rows.length) return '';
+      const body = rows.map((line, index) => {
+        const size = (line.width_mm && line.height_mm) ? esc(line.width_mm) + ' x ' + esc(line.height_mm) : '';
+        const picker = STAFF && IS_ADMIN && assignChoices
+          ? '<div class="filters"><select data-assign-order="' + esc(list.id) + '" data-assign-kind="' + kind + '" data-assign-index="' + index + '" aria-label="Order for line ' + esc(line.serial) + '"><option value="">Assign to an order</option>' + assignChoices + '</select><input data-assign-serial="' + esc(list.id) + '" data-assign-kind="' + kind + '" data-assign-index="' + index + '" inputmode="numeric" aria-label="Serial for line ' + esc(line.serial) + '" placeholder="Serial" style="width:5em"><button type="button" class="btn small" data-assign-line="' + esc(list.id) + '" data-assign-kind="' + kind + '" data-assign-index="' + index + '">Assign</button></div>'
+          : '';
+        return '<tr><td>' + esc(line.label || 'Needs review') + '</td><td>' + esc(line.serial) + '</td><td>' + esc(line.floor || '') + '</td><td>' + esc(line.description || line.reason || '') + '</td><td class="size">' + size + '</td><td class="num">' + esc(line.qty) + '</td><td>' + picker + '</td></tr>';
+      }).join('');
+      return '<h4 style="margin:14px 0 4px">' + title + '</h4><table><thead><tr><th></th><th>Row</th><th>Floor</th><th>Build</th><th>Size mm</th><th class="num">Pcs</th><th></th></tr></thead><tbody>' + body + '</tbody></table>';
+    };
+    const legacyTable = extraTable('legacy', 'Legacy / not in ERP', list.legacy_lines || []);
+    const reviewTable = extraTable('ambiguous', 'Needs review', list.ambiguous_lines || []);
     const moveChoices = (order.reassign_orders || []).map(row => '<option value="' + esc(row.id) + '">' + esc(row.id) + ' ' + esc(row.project || '') + '</option>').join('');
     const move = order.legacy && STAFF && moveChoices
       ? '<div class="filters"><select data-move-list="' + esc(list.id) + '" aria-label="ERP order for ' + esc(list.number || list.id) + '"><option value="">Move to an ERP order</option>' + moveChoices + '</select><button type="button" class="btn small" data-move-packing="' + esc(list.id) + '">Move to this order</button></div>'
@@ -895,9 +914,12 @@ function packingBlock(order) {
     const remove = STAFF ? ' <button type="button" class="btn small secondary" data-remove-packing="' + esc(list.id) + '">Remove / reassign</button>' : '';
     return '<h4 style="margin:14px 0 4px">Packing list ' + esc(list.number || list.id) + ' · ' + listRackMarks(list) + remove + '</h4>'
       + '<p class="note">' + esc(list.date || '') + file + '</p>'
+      + receipt
       + unmatched
       + move
-      + '<table><thead><tr><th>Serial</th><th>Rack</th><th>Floor</th><th>Product</th><th>Size</th><th class="num">Pcs packed</th></tr></thead><tbody>' + (lines || '<tr><td colspan="6">No matched pieces</td></tr>') + '</tbody></table>';
+      + '<table><thead><tr><th>Serial</th><th>Rack</th><th>Floor</th><th>Product</th><th>Size</th><th class="num">Pcs packed</th></tr></thead><tbody>' + (lines || '<tr><td colspan="6">No matched pieces</td></tr>') + '</tbody></table>'
+      + legacyTable
+      + reviewTable;
   }).join('');
   const history = STAFF ? (order.packing_history || []).map(list => '<li>Replaced ' + esc(list.number || list.rack || list.filename) + ' · ' + esc(list.uploaded_at || '') + ' · ' + esc(list.uploaded_by || '') + '</li>').join('') : '';
   const historyBlock = history ? '<div class="log"><h4 style="color:#333">Previous packing lists</h4><ul>' + history + '</ul></div>' : '';
@@ -1142,6 +1164,26 @@ function renderDetail(order) {
   if (voidCancel && voidBox) voidCancel.addEventListener('click', () => { voidBox.hidden = true; });
   const voidConfirm = document.getElementById('void-confirm');
   if (voidConfirm) voidConfirm.addEventListener('click', () => postDecision('/void', {reason: (document.getElementById('void-reason') || {}).value || ''}, ''));
+  document.querySelectorAll('[data-assign-line]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const listId = button.getAttribute('data-assign-line');
+      const kind = button.getAttribute('data-assign-kind');
+      const index = button.getAttribute('data-assign-index');
+      const select = document.querySelector('[data-assign-order="' + listId + '"][data-assign-kind="' + kind + '"][data-assign-index="' + index + '"]');
+      const serialInput = document.querySelector('[data-assign-serial="' + listId + '"][data-assign-kind="' + kind + '"][data-assign-index="' + index + '"]');
+      const target = select && select.value;
+      const serial = serialInput && serialInput.value;
+      if (!target || !serial) { alert('Choose the order and type the serial.'); return; }
+      const res = await fetch('/api/orders/' + encodeURIComponent(order.id) + '/packing-lists/' + encodeURIComponent(listId) + '/assign-line', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({kind: kind, index: Number(index), order_id: Number(target), serial: Number(serial)})
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(payload.error || 'Could not assign that line'); return; }
+      renderDetail(payload);
+      load();
+    });
+  });
   document.querySelectorAll('[data-remove-packing]').forEach(button => {
     button.addEventListener('click', async () => {
       if (!window.confirm('Remove this packing list from the order and recalculate what is packed?')) return;
@@ -1648,7 +1690,7 @@ async function loadCustomers() {
 function renderPackingReview(payload) {
   const box = document.getElementById('packing-review');
   if (!box) return;
-  const saved = (payload.saved || []).map(row => '<li>Saved on ' + esc(row.company) + ' / ' + esc(row.project) + ' · ' + esc(row.pack_status_label || 'Not packed') + ' · BO ' + esc((row.totals || {}).bo) + ((row.unmatched || []).length ? ' · Unmatched serials: ' + (row.unmatched || []).map(item => esc(item.serial == null ? 'none' : item.serial)).join(', ') : '') + '</li>').join('');
+  const saved = (payload.saved || []).map(row => '<li>Saved on ' + esc(row.company) + ' / ' + esc(row.project) + ' · ' + esc(row.pack_status_label || 'Not packed') + ' · BO ' + esc((row.totals || {}).bo) + (row.legacy_count ? ' · Legacy / not in ERP: ' + esc(row.legacy_count) : '') + (row.ambiguous_count ? ' · Needs review: ' + esc(row.ambiguous_count) : '') + ((row.unmatched || []).length ? ' · Needs review: ' + (row.unmatched || []).map(item => esc(item.serial == null ? 'none' : item.serial)).join(', ') : '') + '</li>').join('');
   const review = (payload.review || []).map(row => {
     const orders = row.customer_locked ? (row.choices || []) : (row.orders || []);
     const choices = '<option value="">Choose an order</option><option value="legacy">Not an ERP order (made before the ERP)</option>' + orders.map(order => '<option value="' + esc(order.id) + '" data-customer="' + esc(order.customer_id) + '"' + (row.customer_locked ? '' : ' hidden') + '>' + esc(order.id) + ' ' + esc(order.company) + ' / ' + esc(order.project) + '</option>').join('');
@@ -1859,6 +1901,22 @@ if (listVoidConfirm) listVoidConfirm.addEventListener('click', async (event) => 
   parkListVoidPanel();
   load();
 });
+const recomputePacking = document.getElementById('recompute-packing');
+if (recomputePacking) {
+  recomputePacking.addEventListener('click', async () => {
+    const res = await fetch('/api/packing-lists/recompute', {method: 'POST'});
+    const payload = await res.json().catch(() => ({}));
+    const note = document.getElementById('recompute-result');
+    if (!res.ok) { alert(payload.error || 'The packing lists were not re-matched'); return; }
+    const issued = (payload.issued_invoices || []).map(row => (row.number || row.id) + ' (' + (row.reasons || []).join(' ') + ')').join('; ');
+    if (note) {
+      note.hidden = false;
+      note.textContent = 'Re-matched ' + ((payload.corrected || []).length) + ' packing list' + ((payload.corrected || []).length === 1 ? '' : 's') + '.'
+        + (issued ? ' Issued invoices left unchanged for review: ' + issued : ' No issued invoice included legacy glass.');
+    }
+    if (typeof load === 'function') load();
+  });
+}
 const packingForm = document.getElementById('packing-upload');
 if (packingForm) {
   packingForm.addEventListener('submit', async event => {
