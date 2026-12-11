@@ -1509,6 +1509,10 @@ def bootstrap_once():
         _migrate_igu_names()
     except Exception:
         logger.exception('IGU name normalization failed')
+    try:
+        load_invoices()
+    except Exception:
+        logger.exception('Invoice company correction failed')
     _state['bootstrapped'] = True
 
 
@@ -7801,6 +7805,38 @@ def get_quotes():
     return jsonify(filter_quote_rows(visible))
 
 
+def _issuer_choices(customer_id, customer, invoices, payments):
+    """Companies this customer can be filtered by.
+
+    A formal account counts. So does an invoice or payment already stored for
+    that company, even when the account record was never added.
+    """
+    import customer_accounts
+    customer_accounts.ensure_accounts(customer)
+    found = []
+    for entity in customer_accounts.ENTITIES:
+        if customer_accounts.account(customer, entity):
+            found.append(entity)
+    for invoice in invoices or []:
+        if invoice.get('customer_id') != customer_id or invoice.get('voided'):
+            continue
+        if document_type(invoice) != 'invoice':
+            continue
+        found.append(customer_accounts.document_entity(invoice))
+    for payment in payments or []:
+        if payment.get('customer_id') != customer_id or payment.get('voided'):
+            continue
+        stored = str(payment.get('issuer') or '').lower()
+        if stored not in customer_accounts.ENTITIES:
+            stored = 'ca' if str(payment.get('currency') or '').lower() == 'cad' else 'us'
+        found.append(stored)
+    choices = []
+    for entity in found:
+        if entity not in choices:
+            choices.append(entity)
+    return choices
+
+
 @app.route('/api/order-customers', methods=['GET'])
 @login_required
 def order_customer_choices():
@@ -7812,6 +7848,8 @@ def order_customer_choices():
     ):
         return json_error('Access denied', 403)
     tiers = load_tiers()
+    invoices = load_invoices()
+    payments = load_payments()
     rows = []
     for customer_id, customer in load_customers().items():
         tier = customer.get('tier') or ''
@@ -7825,10 +7863,7 @@ def order_customer_choices():
             'province': customer.get('province') or '',
             'country': customer.get('country') or '',
             'currency': _required_currency(customer),
-            'accounts': [
-                entity for entity in ('us', 'ca')
-                if __import__('customer_accounts').account(customer, entity)
-            ],
+            'accounts': _issuer_choices(customer_id, customer, invoices, payments),
         })
     rows.sort(key=lambda row: (row['name'].lower(), row['id']))
     return jsonify(rows)
@@ -13375,42 +13410,78 @@ def _payment_issuer(currency):
     return 'ca' if currency == 'cad' else 'us'
 
 
-def _allocations_for_invoices(customer_id, currency, invoice_ids, amount, payments, invoices):
-    """Turn a tick order into payment lines. Each invoice receives at most its open balance."""
+def _company_for_unallocated_payment(customer, currency, requested_issuer):
+    """A payment with no invoices still has to land on one company account."""
+    import customer_accounts
+    if requested_issuer in customer_accounts.ENTITIES:
+        _row, error = customer_accounts.require_account(customer, requested_issuer, currency)
+        if error:
+            return None, error
+        return requested_issuer, None
+    customer_accounts.ensure_accounts(customer)
+    matches = [
+        entity for entity in customer_accounts.ENTITIES
+        if str((customer_accounts.account(customer, entity) or {}).get('currency') or '').lower() == currency
+    ]
+    if len(matches) == 1:
+        return matches[0], None
+    if len(matches) > 1:
+        return None, 'Choose the Ora Glass company this payment belongs to, or tick the invoices it covers.'
+    issuer = _payment_issuer(currency)
+    _row, error = customer_accounts.require_account(customer, issuer, currency)
+    if error:
+        return None, error
+    return issuer, None
+
+
+def _allocations_for_invoices(customer_id, currency, invoice_ids, amount, payments, invoices, issuer=None):
+    """Turn a tick order into payment lines. Each invoice receives at most its open balance.
+
+    The company is the invoices' issuer. Every ticked invoice has to belong to that
+    same company. A partly covered invoice keeps whatever balance is left.
+    """
+    import customer_accounts
     if not isinstance(invoice_ids, list) or not invoice_ids:
-        return None, 'Choose at least one invoice.'
+        return None, 'Choose at least one invoice.', None
     seen = []
     rows = []
-    issuer = _payment_issuer(currency)
+    companies = []
     for raw in invoice_ids:
         try:
             invoice_id = int(raw)
         except (TypeError, ValueError):
-            return None, 'Choose invoices from the list.'
+            return None, 'Choose invoices from the list.', None
         if invoice_id in seen:
-            return None, 'Each invoice can only be selected once.'
+            return None, 'Each invoice can only be selected once.', None
         seen.append(invoice_id)
         invoice = next((row for row in invoices if row.get('id') == invoice_id), None)
         if not invoice or invoice.get('customer_id') != customer_id or document_type(invoice) != 'invoice':
-            return None, 'Unknown invoice for this customer.'
+            return None, 'Unknown invoice for this customer.', None
         if invoice.get('voided'):
-            return None, 'A voided invoice cannot take a payment.'
+            return None, 'A voided invoice cannot take a payment.', None
         if str(invoice.get('currency') or 'usd').lower() != currency:
-            return None, 'The invoice currency does not match the payment.'
-        if (invoice.get('issuer') or 'us') != issuer:
-            return None, 'That invoice belongs to the other Ora Glass company.'
+            return None, 'The invoice currency does not match the payment.', None
+        company = customer_accounts.document_entity(invoice)
+        if issuer and company != issuer:
+            return None, 'That invoice belongs to the other Ora Glass company.', None
+        companies.append(company)
         balance = invoice_balance(invoice, payments)
         if balance <= 0.009:
-            return None, 'That invoice is already paid.'
+            return None, 'That invoice is already paid.', None
         rows.append({'id': invoice_id, 'balance': balance})
+    if len(set(companies)) != 1:
+        return None, (
+            'Those invoices belong to more than one Ora Glass company. '
+            'Record a separate payment for each company.'
+        ), None
     plan = spread_payment(amount, rows)
     additions = [
         {'target_type': 'invoice', 'target_id': row['id'], 'amount': row['applied']}
         for row in plan['applications'] if row['applied'] > 0.009
     ]
     if not additions:
-        return None, 'None of the selected invoices can take this payment.'
-    return additions, None
+        return None, 'None of the selected invoices can take this payment.', None
+    return additions, None, companies[0]
 
 
 @app.route('/api/payments', methods=['GET'])
@@ -13459,11 +13530,6 @@ def record_payment():
     currency = clean_text(data.get('currency'), 8).lower()
     if currency not in CURRENCIES:
         return json_error('Currency must be USD or CAD.', 400)
-    import customer_accounts
-    payment_entity = 'ca' if currency == 'cad' else 'us'
-    _selling, account_error = customer_accounts.require_account(customer, payment_entity, currency)
-    if account_error:
-        return json_error(account_error, 400)
     method = clean_text(data.get('method'), 20).lower()
     if method not in PAYMENT_METHODS:
         return json_error('Unknown payment method.', 400)
@@ -13472,16 +13538,22 @@ def record_payment():
         return json_error('Payment date is required.', 400)
     now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     invoice_ids = data.get('invoice_ids')
+    requested_issuer = clean_text(data.get('issuer'), 8).lower()
     additions = []
     if invoice_ids not in (None, []):
-        additions, error = _allocations_for_invoices(
+        additions, error, payment_entity = _allocations_for_invoices(
             customer_id, currency, invoice_ids, amount, load_payments(), load_invoices(),
+            issuer=requested_issuer if requested_issuer in {'us', 'ca'} else None,
         )
         if error:
             return json_error(error, 400)
-        for item in additions:
-            item['at'] = now
-            item['user'] = user.get('email') or ''
+    else:
+        payment_entity, error = _company_for_unallocated_payment(customer, currency, requested_issuer)
+        if error:
+            return json_error(error, 400)
+    for item in additions:
+        item['at'] = now
+        item['user'] = user.get('email') or ''
     log = [{
         'at': now,
         'user': user.get('email') or '',
@@ -13578,8 +13650,11 @@ def allocate_payment(payment_id):
         return json_error('A voided payment cannot be allocated.', 400)
     room = unallocated_amount(payment)
     if invoice_ids not in (None, []):
-        additions, error = _allocations_for_invoices(
+        stored_issuer = str(payment.get('issuer') or '').lower()
+        payment_issuer = stored_issuer if stored_issuer in {'us', 'ca'} else _payment_issuer(payment.get('currency'))
+        additions, error, _company = _allocations_for_invoices(
             payment.get('customer_id'), payment.get('currency'), invoice_ids, room, payments, load_invoices(),
+            issuer=payment_issuer,
         )
         if error:
             return json_error(error, 400)
