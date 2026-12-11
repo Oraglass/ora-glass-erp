@@ -575,7 +575,10 @@ def open_order_lines(order):
                 continue
         elif remaining_ship <= 0:
             continue
-        item = items[info['index']] if info['index'] < len(items) else {}
+        item = {}
+        index = info.get('index')
+        if isinstance(items, list) and isinstance(index, int) and 0 <= index < len(items) and isinstance(items[index], dict):
+            item = items[index]
         import currency_rules
         rate, _effective = currency_rules.rate_on((order or {}).get('date'))
         exported = production.line_export(

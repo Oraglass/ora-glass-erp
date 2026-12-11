@@ -1171,7 +1171,7 @@ def test_packed_rack_can_be_picked_up_and_is_auto_delivered(client):
     assert created.status_code == 200, created.get_json()
     client.post('/logout')
     assert login(client, 'dana@oraglass.us').status_code == 302
-    seen = client.post('/api/racks/check', json={'text': '5016', 'already': []})
+    seen = client.post('/api/racks/check', json={'text': '5016', 'scan_method': 'camera', 'already': []})
     assert seen.get_json()['result'] == 'needs_delivery'
     picked = client.post('/api/racks/pickup', json={'racks': ['5016'], 'truck_plate': 'VAN-2'})
     assert picked.status_code == 200, picked.get_json()
@@ -1319,45 +1319,163 @@ def test_driver_typed_confirm_picks_up_packed_and_customer_racks(client):
     client.post('/logout')
     assert login(client, 'dana@oraglass.us').status_code == 302
     packed = client.post('/api/racks/check', json={'text': '5016', 'scan_method': 'typed', 'already': []})
-    assert packed.get_json()['result'] == 'needs_delivery'
+    assert packed.get_json()['message'] == 'Picked up onto the truck.'
+    on_truck = load_racks()['5016']
+    assert on_truck['status'] == 'on_truck'
+    assert on_truck['customer_id'] == 'highq'
+    assert load_orders()[0]['shipments'][0]['status'] == 'shipped'
+    assert load_orders()[0]['shipments'][0]['rack'] == '5016'
+    delivered_scan = client.post('/api/racks/check', json={'text': '5016', 'scan_method': 'typed', 'already': []})
+    assert delivered_scan.get_json()['message'] == 'Delivered to HighQ Developments Inc.'
+    sitting = load_racks()['5016']
+    assert sitting['status'] == 'at_customer'
+    assert sitting['customer_name'] == 'HighQ Developments Inc'
+    assert sitting['since']
+    assert load_orders()[0]['shipments'][0]['status'] == 'delivered'
     held = client.post('/api/racks/check', json={'text': '2002', 'scan_method': 'typed', 'already': ['5016']})
     assert held.get_json()['result'] == 'ok'
+    assert load_racks()['2002']['status'] == 'at_customer'
     picked = client.post('/api/racks/pickup', data={
         'customer_id': '',
         'truck_plate': 'VAN-1',
-        'racks': json.dumps(['5016', '2002', '05016']),
-        'methods': json.dumps({'5016': 'typed', '2002': 'typed'}),
+        'racks': json.dumps(['2002']),
+        'methods': json.dumps({'2002': 'typed'}),
         'damaged': '[]',
         'notes': '{}',
     })
     assert picked.status_code == 200, picked.get_json()
-    assert picked.get_json()['moved'] == ['5016', '2002']
+    assert picked.get_json()['moved'] == ['2002']
     home = load_racks()
     packed_home = home['5016']
-    assert packed_home['status'] == 'returned'
-    assert packed_home['customer_id'] == ''
+    assert packed_home['status'] == 'at_customer'
     actions = [item.get('action') for item in packed_home['history']]
-    assert actions.index('delivered') < actions.index('picked_up')
-    assert [item.get('action') for item in packed_home['history']].count('picked_up') == 1
-    delivered = next(item for item in packed_home['history'] if item.get('action') == 'delivered')
-    assert delivered['note'] == 'auto-delivered on driver pickup'
+    assert actions.index('picked_up') < actions.index('delivered')
+    assert next(item for item in packed_home['history'] if item.get('action') == 'picked_up')['location_after'] == 'On the truck'
     customer_home = home['2002']
     assert customer_home['status'] == 'returned'
     assert customer_home['customer_id'] == ''
     assert [item.get('action') for item in customer_home['history']].count('picked_up') == 1
     assert load_orders()[0]['status'] == 'made'
     repeat = client.post('/api/racks/pickup', data={
-        'racks': json.dumps(['5016', '2002']),
+        'racks': json.dumps(['2002']),
         'methods': '{}',
         'damaged': '[]',
         'notes': '{}',
     })
     assert repeat.status_code == 200, repeat.get_json()
     assert repeat.get_json()['moved'] == []
-    assert repeat.get_json()['already'] == ['5016', '2002']
+    assert repeat.get_json()['already'] == ['2002']
     again = load_racks()
     assert [item.get('action') for item in again['5016']['history']].count('picked_up') == 1
     assert [item.get('action') for item in again['2002']['history']].count('picked_up') == 1
+
+
+def test_logged_typed_scans_are_rebuilt_as_pickup_then_delivery(client):
+    from datetime import date
+    import racks
+    _users()
+    customers = load_customers()
+    customers['highq'] = {
+        'id': 'highq', 'name': 'HighQ Developments Inc', 'country': 'United States',
+        'status': 'active', 'tier': 'T2', 'credit_approved': True,
+        'credit_limit': 100000, 'credit_currency': 'usd',
+    }
+    save_customers(customers)
+    save_orders([{
+        'id': 9,
+        'customer_id': 'highq',
+        'company': 'HighQ Developments Inc',
+        'project': 'Tower',
+        'status': 'made',
+        'date': '2026-11-24',
+        'legacy': True,
+        'currency': 'usd',
+        'items': [],
+        'packing_lists': [{
+            'id': 1, 'current': True, 'rack': '1054', 'number': 'XF261123001',
+            'rack_name': 'A1900*1220*1800(THK:400*2)',
+            'lines': [{'serial': 1, 'qty': 2}],
+        }],
+    }])
+    from storage import save_racks
+    save_racks({
+        '1054': {
+            'number': '1054',
+            'name': 'A1900*1220*1800(THK:400*2)',
+            'status': 'packed',
+            'customer_id': 'highq',
+            'customer_name': 'HighQ Developments Inc',
+            'since': '',
+            'order_id': 9,
+            'packing_number': 'XF261123001',
+            'history': [
+                {
+                    'at': '2026-11-24T16:23:00+00:00', 'action': 'packed',
+                    'user': 'adrian@oraglass.us', 'user_name': 'Adrian', 'user_role': 'admin',
+                    'note': 'Packed on XF261123001.', 'packing_number': 'XF261123001',
+                    'customer_id': 'highq', 'customer_name': 'HighQ Developments Inc',
+                    'customer_after_name': 'HighQ Developments Inc',
+                    'location_before': '', 'location_after': 'Ora Glass', 'order_id': 9,
+                },
+                {
+                    'at': '2026-11-30T19:04:00+00:00', 'action': 'scanned', 'scan_method': 'typed',
+                    'user': 'johnny@oraglass.us', 'user_name': 'Johnny', 'user_role': 'driver',
+                    'note': 'Scanned by typed.', 'packing_number': 'XF261123001',
+                    'customer_id': 'highq', 'customer_name': 'HighQ Developments Inc',
+                    'location_before': 'Ora Glass', 'location_after': 'Ora Glass', 'order_id': 9,
+                },
+                {
+                    'at': '2026-11-30T19:24:00+00:00', 'action': 'scanned', 'scan_method': 'typed',
+                    'user': 'johnny@oraglass.us', 'user_name': 'Johnny', 'user_role': 'driver',
+                    'note': 'Scanned by typed.', 'packing_number': 'XF261123001',
+                    'customer_id': 'highq', 'customer_name': 'HighQ Developments Inc',
+                    'location_before': 'Ora Glass', 'location_after': 'Ora Glass', 'order_id': 9,
+                },
+            ],
+        },
+    })
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    marked = client.post('/api/orders/9/status', json={'status': 'delivered'})
+    assert marked.status_code == 200, marked.get_json()
+    page = client.get('/racks/1054')
+    assert page.status_code == 200
+    assert b'Picked up onto the truck.' in page.data
+    assert b'Delivered to HighQ Developments Inc.' in page.data
+    assert b'At customer' in page.data
+    row = load_racks()['1054']
+    assert row['status'] == 'at_customer'
+    assert row['customer_name'] == 'HighQ Developments Inc'
+    assert row['since'] == '2026-11-30'
+    notes = [item.get('note') or '' for item in row['history']]
+    assert any(note.startswith('Delivered') for note in notes)
+    stats = racks.lifetime_stats(row, date(2026, 12, 11))
+    assert stats['trips'] == 1
+    assert stats['trip_open'] is True
+    assert stats['current_location'] == 'HighQ Developments Inc'
+    assert stats['current_days'] == 11
+    assert stats['total_days'] == 11
+    listed = next(item for item in client.get('/api/racks').get_json() if item['number'] == '1054')
+    assert listed['status'] == 'at_customer'
+    assert listed['status_label'] == 'At customer'
+    assert listed['customer_name'] == 'HighQ Developments Inc'
+    assert listed['trips'] == stats['trips']
+    assert listed['days'] == stats['current_days']
+    assert listed['current_location'] == stats['current_location']
+    shipments_page = client.get('/api/shipments/open')
+    assert shipments_page.status_code == 200, shipments_page.data
+    order = load_orders()[0]
+    shipment = order['shipments'][0]
+    assert shipment['rack'] == '1054'
+    assert shipment['status'] == 'delivered'
+    assert shipment['delivered_on'] == '2026-11-30'
+    assert shipment['date'] == '2026-11-30'
+    assert shipment['source'] == 'driver_scan'
+    again = client.get('/racks/1054')
+    assert again.status_code == 200
+    history = load_racks()['1054']['history']
+    assert any(item.get('action') == 'delivered' for item in history)
+    assert racks.lifetime_stats(load_racks()['1054'], date(2026, 12, 11))['trips'] == 1
+    assert len(load_orders()[0]['shipments']) == 1
 
 
 def test_rack_label_photo_decodes_to_the_rack_number(tmp_path):
