@@ -10287,6 +10287,59 @@ def _packing_status_label(status):
     return {'packed': 'Packed', 'partial': 'Partially packed'}.get(status or '', 'Not packed')
 
 
+def _current_packing_numbers(order):
+    numbers = []
+    for entry in (order or {}).get('packing_lists') or []:
+        if not isinstance(entry, dict) or not entry.get('current', True):
+            continue
+        label = str(entry.get('number') or entry.get('rack') or '').strip()
+        if label and label not in numbers:
+            numbers.append(label)
+    return numbers
+
+
+def _order_is_fully_packed(order):
+    """Every ERP line is covered. Legacy lines on the rack are not counted."""
+    import packing
+    progress = packing.packing_progress(order)
+    totals = progress.get('totals') or {}
+    if int(totals.get('ordered') or 0) <= 0 or progress.get('status') != 'packed':
+        return False
+    return all(int(row.get('packed') or 0) >= int(row.get('ordered') or 0) for row in progress.get('serials') or [])
+
+
+def _sync_made_from_packing(order, user):
+    """Sent becomes Made when the matched packing covers every line.
+
+    A later list change returns it to Sent only when this step set Made and
+    nobody has moved the order on. Delivered, voided, and a Made set by hand
+    stay where they are. Legacy jobs are not changed.
+    """
+    if not isinstance(order, dict) or order.get('legacy'):
+        return order
+    current = order_status(order)
+    complete = _order_is_fully_packed(order)
+    if complete and current == 'sent':
+        numbers = ', '.join(_current_packing_numbers(order))
+        order['status'] = 'made'
+        order['status_auto'] = 'made'
+        _stamp_log(order, user, [{
+            'field': 'status',
+            'old': STATUS_LABELS['sent'],
+            'new': f'Status changed to Made automatically - all items packed, packing lists {numbers}.',
+        }])
+        return order
+    if not complete and current == 'made' and order.get('status_auto') == 'made':
+        order['status'] = 'sent'
+        order['status_auto'] = ''
+        _stamp_log(order, user, [{
+            'field': 'status',
+            'old': STATUS_LABELS['made'],
+            'new': 'Status returned to Sent to production automatically - packing is no longer complete.',
+        }])
+    return order
+
+
 def _attach_packing_list(order, parsed, user, filename, stored, classified=None):
     """Save one list on an order. The same rack number replaces the previous version."""
     import packing
@@ -10385,6 +10438,7 @@ def _attach_packing_list(order, parsed, user, filename, stored, classified=None)
     _stamp_log(order, user, changes)
     import racks as rack_book
     rack_book.sync_order_racks(order, user)
+    _sync_made_from_packing(order, user)
     return order, progress, unmatched
 
 
@@ -11025,11 +11079,30 @@ def recompute_packing_allocations(user):
                     'ambiguous_count': saved.get('ambiguous_count') or 0,
                 })
     drafts, issued = _review_packing_invoices(order_ids)
+    made = _promote_packed_orders(user)
     return {
         'corrected': corrected,
         'draft_invoices': drafts,
         'issued_invoices': issued,
+        'made_orders': made,
     }
+
+
+def _promote_packed_orders(user):
+    """Set Made on orders whose packing already covers every line. No QuickBooks call."""
+    orders = load_orders()
+    changed = []
+    for order in orders:
+        if not isinstance(order, dict):
+            continue
+        before = order_status(order)
+        _sync_made_from_packing(order, user)
+        after = order_status(order)
+        if after != before:
+            changed.append({'id': order.get('id'), 'status': after})
+    if changed:
+        save_orders(orders)
+    return changed
 
 
 def _read_packing_file(scope, stored):
@@ -11550,6 +11623,7 @@ def assign_packing_line(order_id, list_id):
     for row in (source, target):
         progress = packing.packing_progress(row)
         row['pack_status'] = progress['status']
+        _sync_made_from_packing(row, user)
     save_orders(orders)
     import racks as rack_book
     rack_book.sync_order_racks(source, user)
@@ -11606,6 +11680,7 @@ def remove_packing_list(order_id, list_id):
             'old': _packing_status_label(order.get('pack_status')),
             'new': progress['status_label'] or 'Not packed',
         }])
+        _sync_made_from_packing(updated, user)
         return updated, None
 
     saved, error = update_order(order_id, mutator)

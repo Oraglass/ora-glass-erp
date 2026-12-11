@@ -363,7 +363,7 @@ function badge(order) {
   let html = badgeLink(order, 'status', status, order.status_label || status, 'status-badge-' + order.id, status);
   if (order.remake) html += ' ' + badgeLink(order, 'remake', 'remake', 'Remake', 'remake-badge-' + order.id);
   if (order.legacy) html += ' ' + badgeLink(order, 'legacy', 'legacy', 'Legacy', 'legacy-badge-' + order.id);
-  if (order.pack_status_label) html += ' ' + badgeLink(order, 'pack', order.pack_status || 'partial', order.pack_status_label, 'pack-badge-' + order.id);
+  if (order.pack_status_label) html += ' ' + badgeLink(order, 'pack', order.pack_status || 'partial', packBadgeLabel(order, false), 'pack-badge-' + order.id);
   const shipLabel = (order.shipping || {}).label || '';
   if (shipLabel && shipLabel !== 'Not shipped') {
     html += ' ' + badgeLink(order, 'ship', shipLabel === 'Shipped' ? 'delivered' : 'partial', shipLabel, 'ship-badge-' + order.id);
@@ -449,6 +449,15 @@ function shortPackLabel(label) {
   if (text === 'Partially packed') return 'Partial';
   return text;
 }
+function packBadgeLabel(order, short) {
+  const totals = order.packing_totals || {};
+  const ordered = Number(totals.ordered || 0);
+  const packed = Number(totals.packed || 0);
+  const name = short ? shortPackLabel(order.pack_status_label) : (order.pack_status_label || '');
+  if (!name) return '';
+  if (!ordered) return name;
+  return name + ' ' + packed + '/' + ordered;
+}
 function shortInvoiceState(order) {
   const state = order.invoice_state || 'not_invoiced';
   const full = order.invoice_state_label || 'Not invoiced';
@@ -460,7 +469,7 @@ function listStatus(order) {
   let html = badgeLink(order, 'status', status.status, status.text, 'status-badge-' + order.id, status.status, status.full);
   if (order.remake) html += badgeLink(order, 'remake', 'remake', 'Remake', 'remake-badge-' + order.id, '', 'Remake');
   if (order.legacy) html += badgeLink(order, 'legacy', 'legacy', 'Legacy', 'legacy-badge-' + order.id, '', 'Legacy');
-  if (order.pack_status_label) html += badgeLink(order, 'pack', order.pack_status || 'partial', shortPackLabel(order.pack_status_label), 'pack-badge-' + order.id, '', order.pack_status_label);
+  if (order.pack_status_label) html += badgeLink(order, 'pack', order.pack_status || 'partial', packBadgeLabel(order, true), 'pack-badge-' + order.id, '', (order.pack_status_label || '') + ' ' + ((order.packing_totals || {}).packed || 0) + '/' + ((order.packing_totals || {}).ordered || 0));
   const shipLabel = (order.shipping || {}).label || '';
   if (shipLabel && shipLabel !== 'Not shipped') {
     const shortShip = shipLabel === 'Partially shipped' ? 'Partial ship' : shipLabel;
