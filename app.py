@@ -16,7 +16,7 @@ from io import BytesIO
 from zoneinfo import ZoneInfo
 
 import click
-from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, session, url_for
+from flask import Flask, abort, flash, has_request_context, jsonify, redirect, render_template, request, send_file, session, url_for
 from flask.sessions import SecureCookieSessionInterface
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -1513,6 +1513,10 @@ def bootstrap_once():
         load_invoices()
     except Exception:
         logger.exception('Invoice company correction failed')
+    try:
+        recompute_packing_allocations({'email': 'system', 'role': 'admin', 'name': 'System'})
+    except Exception:
+        logger.exception('Packing list recompute failed')
     _state['bootstrapped'] = True
 
 
@@ -1733,6 +1737,8 @@ def logout():
 
 
 def _impersonator_user():
+    if not has_request_context():
+        return None
     key = session.get('impersonator')
     if not key:
         return None
@@ -2879,7 +2885,7 @@ def rack_detail(rack_number):
     if user.get('role') in {'driver', 'customer', 'shop'} or not user_has_module(user, 'racks'):
         return forbidden()
     import racks as rack_book
-    rack_book.backfill_from_orders(load_orders(), user)
+    _refresh_racks(user)
     number = str(rack_number or '').strip()
     row = rack_book.load_rows().get(number)
     if not isinstance(row, dict):
@@ -2910,7 +2916,7 @@ def rack_list():
     if not _rack_user_ok(user):
         return json_error('Access denied', 403)
     import racks as rack_book
-    rack_book.backfill_from_orders(load_orders(), user)
+    _refresh_racks(user)
     rows = rack_book.visible_rows(
         rack_book.load_rows(), user,
         status=clean_text(request.args.get('status'), 40),
@@ -2948,7 +2954,13 @@ def rack_check():
         rack_book.load_rows(), data.get('text'), customer_id, data.get('already') or [],
     )
     if verdict.get('rack'):
-        rack_book.record_scan(verdict.get('rack'), user, data.get('scan_method'))
+        recorded = rack_book.record_scan(verdict.get('rack'), user, data.get('scan_method'))
+        if recorded == 'pickup':
+            verdict['result'] = 'ok'
+            verdict['message'] = 'Picked up onto the truck.'
+        elif recorded == 'delivery':
+            verdict['result'] = 'ok'
+            verdict['message'] = 'Delivered to ' + (verdict.get('customer_name') or 'the customer') + '.'
     return jsonify(verdict)
 
 
@@ -3256,32 +3268,55 @@ def rack_labels():
     return send_file(BytesIO(payload), mimetype='application/pdf', as_attachment=True, download_name='rack-labels.pdf')
 
 
+def _refresh_racks(user):
+    """List and detail rebuild rack state the same way before either page reads it."""
+    import racks as rack_book
+    orders = load_orders()
+    rack_book.backfill_driver_scans()
+    rack_book.backfill_from_orders(orders, user)
+    for order in orders:
+        if isinstance(order, dict) and str(order.get('status') or '').lower() == 'delivered':
+            rack_book.deliver_order(order, user)
+
+
 def _open_shipment_rows(user):
     rows = []
     for order in orders_visible_to(user, load_orders()):
-        has_packing = bool(order.get('packing_lists'))
-        if not has_packing and order_status(order) not in {'sent', 'made', 'delivered'} and not order.get('shipments'):
+        if not isinstance(order, dict):
             continue
-        progress = shipments.shipment_progress(order)
-        lines = shipments.open_order_lines(order)
-        if not lines:
+        try:
+            row = _one_open_shipment(order)
+        except Exception:
+            logger.exception('Skipped order %s on the open shipments list', order.get('id'))
             continue
-        ready = sum(int(line.get('ready_to_ship') or 0) for line in lines)
-        rows.append({
-            'id': order.get('id'),
-            'company': order.get('company') or '',
-            'project': order.get('project') or '',
-            'status': order_status(order),
-            'shipping_label': progress['label'],
-            'remaining_pcs': progress['remaining_pcs'],
-            'remaining_sqf': progress['remaining_sqf'],
-            'remaining_value': progress['remaining_value'],
-            'ready_to_ship': ready,
-            'currency': order.get('currency') or 'usd',
-            'lines': lines,
-        })
+        if row:
+            rows.append(row)
     rows.sort(key=lambda row: row.get('id') or 0)
     return rows
+
+
+def _one_open_shipment(order):
+    has_packing = bool(order.get('packing_lists'))
+    if not has_packing and order_status(order) not in {'sent', 'made', 'delivered'} and not order.get('shipments'):
+        return None
+    progress = shipments.shipment_progress(order)
+    lines = shipments.open_order_lines(order)
+    if not lines:
+        return None
+    ready = sum(int(line.get('ready_to_ship') or 0) for line in lines)
+    return {
+        'id': order.get('id'),
+        'company': order.get('company') or '',
+        'project': order.get('project') or '',
+        'status': order_status(order),
+        'shipping_label': progress['label'],
+        'remaining_pcs': progress['remaining_pcs'],
+        'remaining_sqf': progress['remaining_sqf'],
+        'remaining_value': progress['remaining_value'],
+        'ready_to_ship': ready,
+        'currency': order.get('currency') or 'usd',
+        'lines': lines,
+    }
 
 
 @app.route('/api/shipments/open', methods=['GET'])
@@ -7980,7 +8015,7 @@ def _packing_lines_for(order, entry):
 def _intercompany_invoiced_by_serial(order):
     linked = {
         row.get('id') for row in load_invoices()
-        if row.get('order_id') == order.get('id') and row.get('kind') == 'intercompany' and not row.get('voided')
+        if isinstance(row, dict) and row.get('order_id') == order.get('id') and row.get('kind') == 'intercompany' and not row.get('voided')
     }
     totals = {}
     for shipment in order.get('shipments') or []:
@@ -7999,7 +8034,7 @@ def _intercompany_invoiced_by_serial(order):
 def _invoice_documents(order, kind):
     rows = []
     for row in load_invoices():
-        if row.get('order_id') != order.get('id') or row.get('voided'):
+        if not isinstance(row, dict) or row.get('order_id') != order.get('id') or row.get('voided'):
             continue
         if document_type(row) != 'invoice':
             continue
@@ -8222,6 +8257,34 @@ def _packing_payload(order, staff):
         lines = _packing_lines_for(order, entry)
         for line in lines:
             line['rack_known'] = bool(line.get('rack')) and line['rack'] in known
+        legacy_lines = []
+        for line in entry.get('legacy_lines') or []:
+            if not isinstance(line, dict):
+                continue
+            legacy_lines.append({
+                'serial': line.get('serial'),
+                'qty': line.get('qty') or 0,
+                'floor': line.get('floor') or '',
+                'description': line.get('description') or '',
+                'width_mm': line.get('width_mm'),
+                'height_mm': line.get('height_mm'),
+                'label': line.get('label') or 'Legacy / not in ERP',
+                'rack': line.get('rack') or entry.get('rack') or '',
+            })
+        ambiguous_lines = []
+        for line in entry.get('ambiguous_lines') or []:
+            if not isinstance(line, dict):
+                continue
+            ambiguous_lines.append({
+                'serial': line.get('serial'),
+                'qty': line.get('qty') or 0,
+                'floor': line.get('floor') or '',
+                'description': line.get('description') or '',
+                'width_mm': line.get('width_mm'),
+                'height_mm': line.get('height_mm'),
+                'reason': line.get('reason') or '',
+                'candidates': line.get('candidates') or [],
+            })
         shown = {
             'id': entry.get('id'),
             'number': entry.get('number') or '',
@@ -8230,7 +8293,12 @@ def _packing_payload(order, staff):
             'date': entry.get('date') or '',
             'filename': entry.get('filename') or '',
             'uploaded_at': entry.get('uploaded_at') or '',
+            'total_pcs': entry.get('total_pcs'),
+            'total_sqft': entry.get('total_sqft'),
+            'weight': entry.get('weight'),
             'lines': lines,
+            'legacy_lines': legacy_lines,
+            'ambiguous_lines': ambiguous_lines,
         }
         if staff:
             shown['uploaded_by'] = entry.get('uploaded_by') or ''
@@ -8419,6 +8487,15 @@ def order_for_viewer(order, user, with_coverage=False):
         'documents': [],
     }
     staff_view = user.get('role') != 'customer'
+    if staff_view:
+        base['assign_orders'] = [
+            {'id': row.get('id'), 'project': row.get('project') or '', 'company': row.get('company') or ''}
+            for row in load_orders()
+            if isinstance(row, dict)
+            and row.get('customer_id') == order.get('customer_id')
+            and not row.get('legacy')
+            and str(row.get('status') or '').lower() not in {'voided', 'delivered'}
+        ]
     if staff_view and order.get('legacy'):
         base['reassign_orders'] = [
             {'id': row.get('id'), 'project': row.get('project') or '', 'company': row.get('company') or ''}
@@ -10240,10 +10317,77 @@ def _packing_status_label(status):
     return {'packed': 'Packed', 'partial': 'Partially packed'}.get(status or '', 'Not packed')
 
 
-def _attach_packing_list(order, parsed, user, filename, stored):
+def _current_packing_numbers(order):
+    numbers = []
+    for entry in (order or {}).get('packing_lists') or []:
+        if not isinstance(entry, dict) or not entry.get('current', True):
+            continue
+        label = str(entry.get('number') or entry.get('rack') or '').strip()
+        if label and label not in numbers:
+            numbers.append(label)
+    return numbers
+
+
+def _order_is_fully_packed(order):
+    """Every ERP line is covered. Legacy lines on the rack are not counted."""
+    import packing
+    progress = packing.packing_progress(order)
+    totals = progress.get('totals') or {}
+    if int(totals.get('ordered') or 0) <= 0 or progress.get('status') != 'packed':
+        return False
+    return all(int(row.get('packed') or 0) >= int(row.get('ordered') or 0) for row in progress.get('serials') or [])
+
+
+def _sync_made_from_packing(order, user):
+    """Sent becomes Made when the matched packing covers every line.
+
+    A later list change returns it to Sent only when this step set Made and
+    nobody has moved the order on. Delivered, voided, and a Made set by hand
+    stay where they are. Legacy jobs are not changed.
+    """
+    if not isinstance(order, dict) or order.get('legacy'):
+        return order
+    current = order_status(order)
+    complete = _order_is_fully_packed(order)
+    if complete and current == 'sent':
+        numbers = ', '.join(_current_packing_numbers(order))
+        order['status'] = 'made'
+        order['status_auto'] = 'made'
+        _stamp_log(order, user, [{
+            'field': 'status',
+            'old': STATUS_LABELS['sent'],
+            'new': f'Status changed to Made automatically - all items packed, packing lists {numbers}.',
+        }])
+        return order
+    if not complete and current == 'made' and order.get('status_auto') == 'made':
+        order['status'] = 'sent'
+        order['status_auto'] = ''
+        _stamp_log(order, user, [{
+            'field': 'status',
+            'old': STATUS_LABELS['made'],
+            'new': 'Status returned to Sent to production automatically - packing is no longer complete.',
+        }])
+    return order
+
+
+def _attach_packing_list(order, parsed, user, filename, stored, classified=None, replacing=False):
     """Save one list on an order. The same rack number replaces the previous version."""
     import packing
-    matched, unmatched = packing.classify_rows(order, parsed)
+    if classified is None:
+        matched, unmatched = packing.classify_rows(order, parsed)
+        legacy_lines = []
+        ambiguous_lines = []
+        receipt_home = False
+        source_rows = [row for row in (parsed.get('rows') or []) if isinstance(row, dict)]
+        line_assignments = None
+    else:
+        matched = list(classified.get('lines') or [])
+        unmatched = list(classified.get('unmatched') or [])
+        legacy_lines = list(classified.get('legacy') or [])
+        ambiguous_lines = list(classified.get('ambiguous') or [])
+        receipt_home = bool(classified.get('home'))
+        source_rows = classified.get('source_rows')
+        line_assignments = classified.get('line_assignments')
     lists = list(order.get('packing_lists') or [])
     key = packing.list_key(parsed)
     now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
@@ -10281,6 +10425,11 @@ def _attach_packing_list(order, parsed, user, filename, stored):
         'uploaded_by': user.get('email') or '',
         'lines': matched,
         'unmatched': unmatched,
+        'legacy_lines': legacy_lines,
+        'ambiguous_lines': ambiguous_lines,
+        'receipt_home': receipt_home,
+        'source_rows': source_rows,
+        'line_assignments': line_assignments if receipt_home else None,
         'replaces': replaced.get('id') if replaced else None,
     })
     order['packing_lists'] = lists
@@ -10292,11 +10441,16 @@ def _attach_packing_list(order, parsed, user, filename, stored):
     label = parsed.get('number') or parsed.get('rack') or filename or 'Packing list'
     changes = []
     if replaced:
+        who = (user or {}).get('email') or 'unknown'
         changes.append({
             'field': 'packing list',
             'action': 'replaced',
             'old': label,
-            'new': f'{label} was uploaded again. The latest file replaces the previous one.',
+            'new': (
+                f'Packing list {label} replaced by {who}.'
+                if replacing else
+                f'{label} was uploaded again. The latest file replaces the previous one.'
+            ),
         })
     else:
         changes.append({'field': 'packing list', 'action': 'added', 'new': label})
@@ -10319,6 +10473,7 @@ def _attach_packing_list(order, parsed, user, filename, stored):
     _stamp_log(order, user, changes)
     import racks as rack_book
     rack_book.sync_order_racks(order, user)
+    _sync_made_from_packing(order, user)
     return order, progress, unmatched
 
 
@@ -10471,12 +10626,136 @@ def _queue_packing(parsed, filename, stored, user, reason, message, candidates):
     return record
 
 
-def _place_parsed_packing(parsed, filename, stored, user):
+def _retire_packing_number(number):
+    """Take one packing-list number off every order before it is split again.
+
+    Racks are left as they are. The following save allocates them from the new lists.
+    """
+    import packing
+    label = str(number or '').strip()
+    if not label:
+        return []
+    orders = load_orders()
+    touched = []
+    now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    for order in orders:
+        changed = False
+        for entry in order.get('packing_lists') or []:
+            if entry.get('current', True) and str(entry.get('number') or '').strip() == label:
+                entry['current'] = False
+                entry['superseded_at'] = now
+                changed = True
+        if not changed:
+            continue
+        progress = packing.packing_progress(order)
+        order['pack_status'] = progress['status']
+        touched.append(order.get('id'))
+    if touched:
+        save_orders(orders)
+    return touched
+
+
+def _saved_packing_view(order, parsed):
+    import packing
+    lists = [row for row in (order.get('packing_lists') or []) if row.get('current', True)]
+    current = next((row for row in reversed(lists) if str(row.get('number') or '') == str(parsed.get('number') or '')), None)
+    if current is None and lists:
+        current = lists[-1]
+    current = current or {}
+    return {
+        'order_id': order.get('id'),
+        'company': order.get('company') or '',
+        'project': order.get('project') or '',
+        'number': parsed.get('number') or '',
+        'rack': parsed.get('rack') or '',
+        'pack_status': order.get('pack_status') or '',
+        'pack_status_label': _packing_status_label(order.get('pack_status')),
+        'totals': packing.packing_progress(order)['totals'],
+        'unmatched': current.get('unmatched') or [],
+        'legacy_count': len(current.get('legacy_lines') or []),
+        'ambiguous_count': len(current.get('ambiguous_lines') or []),
+    }
+
+
+def _place_split_packing(parsed, filename, stored, user, assignments=None, payload=None, home_override=None, header=None, replacing=False):
+    """Save one receipt across the orders its lines actually match.
+
+    Legacy lines stay on the header order's copy of the receipt so the rack
+    still shows them. They are not packed quantity and they are not invoiced.
+    """
+    import packing
+    orders = load_orders()
+    hits = packing.candidate_orders(parsed, orders)
+    chosen = packing.choose_packing_order(parsed, hits, orders)
+    if header is None and home_override not in (None, ''):
+        header = next((order for order in orders if order.get('id') == home_override), None)
+    if header is None:
+        header = chosen
+    plan = packing.apply_line_assignments(
+        packing.allocate_packing_lines(parsed, orders, header=header), assignments,
+    )
+    if not plan:
+        return None
+    home_id = home_override if home_override not in (None, '') else (chosen.get('id') if chosen else None)
+    if home_id is None and header is not None:
+        home_id = header.get('id')
+    if home_id is None and plan['by_order']:
+        home_id = next(iter(plan['by_order']))
+    if home_id is None:
+        message = 'No order matches this customer and project.'
+        if plan['ambiguous']:
+            message = 'These lines match more than one order. Choose the order before anything is packed.'
+        queued = _queue_packing(parsed, filename, stored, user, 'ambiguous' if plan['ambiguous'] else 'no_match', message, hits)
+        return [{'saved': None, 'review': queued}]
+    raw = payload if payload is not None else _read_packing_file('inbox', stored)
+    _retire_packing_number(parsed.get('number') or '')
+    order_ids = [order_id for order_id in plan['by_order'] if order_id != home_id]
+    order_ids.append(home_id)
+    saved_rows = []
+    source_rows = [row for row in (parsed.get('rows') or []) if isinstance(row, dict)]
+    for order_id in order_ids:
+        lines = list(plan['by_order'].get(order_id) or [])
+        home = order_id == home_id
+        if not lines and not home:
+            continue
+        order_stored = _write_packing_file(order_id, filename, raw) if raw else (stored or '')
+        prepared = {
+            'lines': lines,
+            'unmatched': [
+                {'serial': row.get('serial'), 'qty': row.get('qty'), 'reason': row.get('reason') or ''}
+                for row in (plan['ambiguous'] if home else [])
+            ],
+            'legacy': plan['legacy'] if home else [],
+            'ambiguous': plan['ambiguous'] if home else [],
+            'home': home,
+            'source_rows': source_rows if home else None,
+            'line_assignments': list(assignments or []) if home else None,
+        }
+
+        def mutator(current, prepared=prepared, order_stored=order_stored):
+            updated, _progress, _unmatched = _attach_packing_list(
+                current, parsed, user, filename, order_stored, prepared, replacing=replacing,
+            )
+            return updated, None
+
+        saved, error = update_order(order_id, mutator)
+        if error:
+            queued = _queue_packing(parsed, filename, stored, user, 'no_match', error, [])
+            return [{'saved': None, 'review': queued}]
+        saved_rows.append({'saved': _saved_packing_view(saved, parsed), 'review': None})
+    return saved_rows or [{'saved': None, 'review': None}]
+
+
+def _place_parsed_packing(parsed, filename, stored, user, replacing=False):
     import packing
     rows = parsed.get('rows') or []
     warnings = list(parsed.get('warnings') or [])
     if rows:
         _drop_stale_packing_inbox(filename, parsed.get('number') or '')
+    if rows and packing.allocate_packing_lines(parsed, load_orders()) is not None:
+        placed = _place_split_packing(parsed, filename, stored, user, replacing=replacing)
+        if placed is not None:
+            return placed
     if not rows:
         message = warnings[0] if warnings else 'No glass rows were found in that packing list.'
         queued = _queue_packing(parsed, filename, stored, user, 'no_match', message, [])
@@ -10499,7 +10778,9 @@ def _place_parsed_packing(parsed, filename, stored, user):
     order_stored = _write_packing_file(order.get('id'), filename, _read_packing_file('inbox', stored))
 
     def mutator(current):
-        updated, progress, unmatched = _attach_packing_list(current, parsed, user, filename, order_stored)
+        updated, progress, unmatched = _attach_packing_list(
+            current, parsed, user, filename, order_stored, replacing=replacing,
+        )
         return updated, None
 
     saved, error = update_order(order.get('id'), mutator)
@@ -10520,6 +10801,345 @@ def _place_parsed_packing(parsed, filename, stored, user):
         },
         'review': None,
     }
+
+
+def _current_split_signature(orders, number):
+    import packing
+    matched = []
+    legacy = []
+    ambiguous = []
+    label = str(number or '').strip()
+    for order in orders or []:
+        if not isinstance(order, dict):
+            continue
+        for entry in order.get('packing_lists') or []:
+            if not isinstance(entry, dict) or not entry.get('current', True):
+                continue
+            if str(entry.get('number') or '').strip() != label:
+                continue
+            for line in entry.get('lines') or []:
+                try:
+                    matched.append((int(order.get('id')), int(line.get('serial')), int(line.get('qty') or 0)))
+                except (TypeError, ValueError):
+                    continue
+            for line in entry.get('legacy_lines') or []:
+                try:
+                    qty = int(line.get('qty') or 0)
+                except (TypeError, ValueError):
+                    qty = 0
+                legacy.append((str(line.get('serial')), qty, str(line.get('floor') or '')))
+            for line in entry.get('ambiguous_lines') or []:
+                try:
+                    qty = int(line.get('qty') or 0)
+                except (TypeError, ValueError):
+                    qty = 0
+                ambiguous.append((str(line.get('serial')), qty, str(line.get('floor') or '')))
+    return (tuple(sorted(matched)), tuple(sorted(legacy)), tuple(sorted(ambiguous)))
+
+
+def _parsed_for_stored_list(order, entry):
+    """Rows to match again: the copy saved with the list, or the file on disk."""
+    import packing
+    rows = entry.get('source_rows')
+    if isinstance(rows, list) and rows:
+        return {
+            'rows': rows,
+            'customer': entry.get('customer') or order.get('company') or '',
+            'project': entry.get('project') or order.get('project') or '',
+            'job': entry.get('project') or order.get('project') or '',
+            'number': entry.get('number') or '',
+            'rack': entry.get('rack') or '',
+            'rack_name': entry.get('rack_name') or '',
+            'racks': list(entry.get('racks') or []),
+            'date': entry.get('date') or '',
+            'po': entry.get('po') or '',
+            'weight': entry.get('weight'),
+            'weight_unit': entry.get('weight_unit') or '',
+            'total_pcs': entry.get('total_pcs'),
+            'total_sqft': entry.get('total_sqft'),
+            'warnings': [],
+        }
+    path = _locate_packing_file(order.get('id'), entry.get('stored'), entry.get('number'))
+    if not path:
+        return None
+    try:
+        with open(path, 'rb') as handle:
+            payload = handle.read()
+    except OSError:
+        return None
+    if not payload:
+        return None
+    documents = packing.parse_packing_upload(entry.get('filename') or os.path.basename(path), payload)
+    number = str(entry.get('number') or '')
+    chosen = next((doc for doc in documents if str(doc.get('number') or '') == number), None)
+    if chosen is None and len(documents) == 1:
+        chosen = documents[0]
+    return chosen
+
+
+def _packing_file_bytes(order, entry):
+    path = _locate_packing_file(order.get('id'), entry.get('stored'), entry.get('number'))
+    if not path:
+        return b''
+    try:
+        with open(path, 'rb') as handle:
+            return handle.read()
+    except OSError:
+        return b''
+
+
+def _invoice_packing_reasons(invoice, order, legacy_lines):
+    """Why an issued invoice needs a person: it billed glass the order does not have packed."""
+    import packing
+    reasons = []
+    packed = {}
+    if order:
+        packed = {int(row['serial']): int(row['packed']) for row in packing.packing_progress(order)['serials']}
+    for line in (invoice or {}).get('items') or []:
+        if not isinstance(line, dict):
+            continue
+        try:
+            serial = int(line.get('serial'))
+            pcs = int(line.get('pcs') or 0)
+        except (TypeError, ValueError):
+            serial = None
+            pcs = 0
+        if serial is not None and pcs > int(packed.get(serial) or 0):
+            reasons.append(
+                f'Serial {serial} is billed for {pcs}, and only {int(packed.get(serial) or 0)} are packed.'
+            )
+        signature = packing.build_signature(line.get('name') or line.get('description'))
+        if not signature:
+            continue
+        for legacy in legacy_lines or []:
+            if packing.build_signature(legacy.get('description')) != signature:
+                continue
+            width = line.get('width_mm')
+            height = line.get('height_mm')
+            if width in (None, '') or height in (None, ''):
+                reasons.append(
+                    f'Legacy / not in ERP ({legacy.get("floor") or legacy.get("serial")}) is on this invoice.'
+                )
+                break
+            try:
+                same = packing.sizes_match(legacy.get('width_mm'), legacy.get('height_mm'), width, height)
+            except (TypeError, ValueError):
+                same = False
+            if same:
+                reasons.append(
+                    f'Legacy / not in ERP ({legacy.get("floor") or legacy.get("serial")}) is on this invoice.'
+                )
+                break
+    return reasons
+
+
+def _correct_draft_invoice(invoice, order):
+    """Shrink a draft that is not in QuickBooks down to the packed ERP lines.
+
+    Returns True when the draft changed, False when it was already right, and
+    None when the totals are not a plain sum of the lines (left for a person).
+    """
+    import packing
+    items = [row for row in (invoice.get('items') or []) if isinstance(row, dict)]
+    try:
+        item_sum = round(sum(float(row.get('total') or 0) for row in items), 2)
+        invoice_total = round(float(invoice.get('total') or 0), 2)
+    except (TypeError, ValueError):
+        return None
+    if abs(item_sum - invoice_total) > 0.05:
+        return None
+    packed = {int(row['serial']): int(row['packed']) for row in packing.packing_progress(order)['serials']}
+    used = {}
+    rewritten = []
+    changed = False
+    for item in items:
+        try:
+            serial = int(item.get('serial'))
+            pcs = int(item.get('pcs') or 0)
+        except (TypeError, ValueError):
+            rewritten.append(item)
+            continue
+        room = max(0, int(packed.get(serial) or 0) - int(used.get(serial) or 0))
+        keep = min(pcs, room) if serial in packed else pcs
+        if serial not in packed:
+            signature = packing.build_signature(item.get('name') or item.get('description'))
+            legacy_hit = False
+            if signature:
+                for entry in order.get('packing_lists') or []:
+                    if not entry.get('current', True):
+                        continue
+                    for legacy in entry.get('legacy_lines') or []:
+                        if packing.build_signature(legacy.get('description')) == signature:
+                            legacy_hit = True
+                            break
+            if legacy_hit:
+                changed = True
+                continue
+            rewritten.append(item)
+            continue
+        used[serial] = int(used.get(serial) or 0) + keep
+        if keep == pcs:
+            rewritten.append(item)
+            continue
+        changed = True
+        if keep <= 0:
+            continue
+        copy = dict(item)
+        factor = keep / pcs if pcs else 0
+        copy['pcs'] = keep
+        if item.get('total') not in (None, ''):
+            copy['total'] = round(float(item['total']) * factor, 2)
+        if item.get('sqf') not in (None, ''):
+            copy['sqf'] = round(float(item['sqf']) * factor, 2)
+        rewritten.append(copy)
+    if not changed:
+        return False
+    new_total = round(sum(float(row.get('total') or 0) for row in rewritten), 2)
+    try:
+        paid = round(float(invoice.get('total') or 0) - float(invoice.get('balance') if invoice.get('balance') not in (None, '') else invoice.get('total') or 0), 2)
+    except (TypeError, ValueError):
+        paid = 0
+    invoice['items'] = rewritten
+    invoice['total'] = new_total
+    invoice['balance'] = round(new_total - paid, 2)
+    audit = list(invoice.get('audit') or [])
+    audit.append({
+        'action': 'corrected',
+        'note': 'Packed quantity was corrected. Legacy glass was taken off this draft.',
+    })
+    invoice['audit'] = audit
+    return True
+
+
+def _review_packing_invoices(order_ids):
+    """Correct drafts on the orders that were re-split. Issued invoices are only listed."""
+    orders = {row.get('id'): row for row in load_orders() if isinstance(row, dict)}
+    legacy_lines = []
+    for order_id in order_ids:
+        for entry in (orders.get(order_id) or {}).get('packing_lists') or []:
+            if entry.get('current', True):
+                legacy_lines.extend(entry.get('legacy_lines') or [])
+    drafts = []
+    issued = []
+    invoices = load_invoices()
+    changed = False
+    for invoice in invoices:
+        if not isinstance(invoice, dict) or invoice.get('voided'):
+            continue
+        if invoice.get('order_id') not in order_ids:
+            continue
+        order = orders.get(invoice.get('order_id'))
+        if not order:
+            continue
+        reasons = _invoice_packing_reasons(invoice, order, legacy_lines)
+        issued_now = bool(invoice.get('qbo_id')) or str(invoice.get('qbo_sync') or '') == 'synced'
+        if issued_now:
+            if reasons:
+                issued.append({
+                    'id': invoice.get('id'),
+                    'number': invoice.get('number'),
+                    'order_id': invoice.get('order_id'),
+                    'reasons': reasons,
+                })
+            continue
+        result = _correct_draft_invoice(invoice, order)
+        if result is None:
+            issued.append({
+                'id': invoice.get('id'),
+                'number': invoice.get('number'),
+                'order_id': invoice.get('order_id'),
+                'reasons': reasons or ['This draft could not be recalculated safely.'],
+            })
+        elif result:
+            changed = True
+            drafts.append({'id': invoice.get('id'), 'number': invoice.get('number'), 'order_id': invoice.get('order_id')})
+    if changed:
+        save_invoices(invoices)
+    return drafts, issued
+
+
+def recompute_packing_allocations(user):
+    """Re-match packing lists already on orders. QuickBooks is not called.
+
+    A list that is already split the same way is left alone. Issued invoices
+    that still contain legacy glass are returned for a person to review.
+    """
+    import packing
+    orders = load_orders()
+    jobs = []
+    seen = set()
+    for order in orders:
+        if not isinstance(order, dict):
+            continue
+        for entry in order.get('packing_lists') or []:
+            if not isinstance(entry, dict) or not entry.get('current', True):
+                continue
+            number = str(entry.get('number') or '').strip()
+            if not number or number in seen:
+                continue
+            if entry.get('receipt_home') is False:
+                continue
+            parsed = _parsed_for_stored_list(order, entry)
+            if not parsed:
+                continue
+            plan = packing.allocate_packing_lines(parsed, orders, header=order)
+            if plan is None:
+                continue
+            plan = packing.apply_line_assignments(plan, entry.get('line_assignments') or [])
+            if packing.split_signature(plan) == _current_split_signature(orders, number):
+                seen.add(number)
+                continue
+            seen.add(number)
+            jobs.append((order, entry, parsed, list(entry.get('line_assignments') or [])))
+    corrected = []
+    order_ids = set()
+    for order, entry, parsed, assignments in jobs:
+        placed = _place_split_packing(
+            parsed,
+            entry.get('filename') or '',
+            entry.get('stored') or '',
+            user,
+            assignments=assignments,
+            payload=_packing_file_bytes(order, entry),
+            header=order,
+        )
+        for row in placed or []:
+            saved = row.get('saved') or {}
+            if saved.get('order_id') not in (None, ''):
+                order_ids.add(saved.get('order_id'))
+            if saved.get('number'):
+                corrected.append({
+                    'number': saved.get('number'),
+                    'order_id': saved.get('order_id'),
+                    'packed': (saved.get('totals') or {}).get('packed'),
+                    'legacy_count': saved.get('legacy_count') or 0,
+                    'ambiguous_count': saved.get('ambiguous_count') or 0,
+                })
+    drafts, issued = _review_packing_invoices(order_ids)
+    made = _promote_packed_orders(user)
+    return {
+        'corrected': corrected,
+        'draft_invoices': drafts,
+        'issued_invoices': issued,
+        'made_orders': made,
+    }
+
+
+def _promote_packed_orders(user):
+    """Set Made on orders whose packing already covers every line. No QuickBooks call."""
+    orders = load_orders()
+    changed = []
+    for order in orders:
+        if not isinstance(order, dict):
+            continue
+        before = order_status(order)
+        _sync_made_from_packing(order, user)
+        after = order_status(order)
+        if after != before:
+            changed.append({'id': order.get('id'), 'status': after})
+    if changed:
+        save_orders(orders)
+    return changed
 
 
 def _read_packing_file(scope, stored):
@@ -10576,15 +11196,249 @@ def _locate_packing_file(order_id, stored, number=''):
     return ''
 
 
+def _pending_packing_path():
+    return os.path.join(data_dir(), 'packing_pending.json')
+
+
+def _load_pending_packing():
+    from storage import lock_for, read_json
+    path = _pending_packing_path()
+    with lock_for(path):
+        rows = read_json(path, [])
+    return rows if isinstance(rows, list) else []
+
+
+def _save_pending_packing(rows):
+    from storage import atomic_write_json, lock_for
+    path = _pending_packing_path()
+    with lock_for(path):
+        atomic_write_json(path, rows)
+
+
+def _current_lists_for_number(number):
+    label = str(number or '').strip().casefold()
+    if not label:
+        return []
+    found = []
+    for order in load_orders():
+        if not isinstance(order, dict):
+            continue
+        for entry in order.get('packing_lists') or []:
+            if not isinstance(entry, dict) or not entry.get('current', True):
+                continue
+            if str(entry.get('number') or '').strip().casefold() == label:
+                found.append((order, entry))
+    return found
+
+
+def _preferred_packing_entry(holders):
+    for order, entry in holders:
+        if entry.get('receipt_home') and entry.get('source_rows'):
+            return order, entry
+    for order, entry in holders:
+        if entry.get('source_rows'):
+            return order, entry
+    return holders[0]
+
+
+def _packed_after_replace(order, number, new_lines):
+    """Packed totals if this packing-list number is swapped for new_lines."""
+    import packing
+    catalog = packing.serial_catalog(order)
+    packed = {row['serial']: 0 for row in catalog}
+    label = str(number or '').strip().casefold()
+    for entry in order.get('packing_lists') or []:
+        if not isinstance(entry, dict) or not entry.get('current', True):
+            continue
+        if str(entry.get('number') or '').strip().casefold() == label:
+            continue
+        for line in entry.get('lines') or []:
+            try:
+                serial = int(line.get('serial'))
+                qty = int(line.get('qty') or 0)
+            except (TypeError, ValueError):
+                continue
+            if serial in packed and qty > 0:
+                packed[serial] += qty
+    for line in new_lines or []:
+        try:
+            serial = int(line.get('serial'))
+            qty = int(line.get('qty') or 0)
+        except (TypeError, ValueError):
+            continue
+        if serial in packed and qty > 0:
+            packed[serial] += qty
+    ordered_total = packed_total = 0
+    complete = True
+    for item in catalog:
+        got = min(packed.get(item['serial'], 0), item['ordered'])
+        if got < item['ordered']:
+            complete = False
+        ordered_total += item['ordered']
+        packed_total += got
+    if ordered_total <= 0:
+        complete = False
+    current = order_status(order)
+    if complete and current == 'sent':
+        after = 'made'
+    elif (not complete) and current == 'made' and order.get('status_auto') == 'made':
+        after = 'sent'
+    else:
+        after = current
+    return {'packed': packed_total, 'ordered': ordered_total, 'status': after}
+
+
+def _replacement_warnings(holders):
+    """Issued invoices and trucks already out. Replacing a list does not change them."""
+    warnings = []
+    order_ids = {order.get('id') for order, _entry in holders}
+    for invoice in load_invoices():
+        if not isinstance(invoice, dict) or invoice.get('voided'):
+            continue
+        if invoice.get('order_id') not in order_ids:
+            continue
+        issued = bool(invoice.get('qbo_id')) or str(invoice.get('qbo_sync') or '') == 'synced'
+        if not issued:
+            continue
+        number = invoice.get('number') or invoice.get('id')
+        warnings.append({
+            'kind': 'invoice',
+            'id': invoice.get('id'),
+            'number': number,
+            'message': f'Invoice {number} is already issued. It is left unchanged for review.',
+        })
+    rack_numbers = []
+    for _order, entry in holders:
+        numbers = [str(value).strip() for value in (entry.get('racks') or []) if str(value or '').strip()]
+        if not numbers and str(entry.get('rack') or '').strip():
+            numbers = [str(entry.get('rack')).strip()]
+        rack_numbers.extend(numbers)
+    from storage import racks_path, read_json
+    import racks as rack_book
+    stored = read_json(racks_path(), {})
+    if not isinstance(stored, dict):
+        stored = {}
+    seen_racks = set()
+    for number in rack_numbers:
+        if number in seen_racks:
+            continue
+        seen_racks.add(number)
+        row = stored.get(number) if isinstance(stored.get(number), dict) else {}
+        if row.get('status') == rack_book.AT_CUSTOMER:
+            warnings.append({
+                'kind': 'rack',
+                'number': number,
+                'message': f'Rack {number} is already at the customer. Replacing the list does not change that delivery.',
+            })
+    seen_shipments = set()
+    for order, _entry in holders:
+        for shipment in order.get('shipments') or []:
+            if not isinstance(shipment, dict) or shipment.get('voided'):
+                continue
+            key = (order.get('id'), shipment.get('id') or shipment.get('number'))
+            if key in seen_shipments:
+                continue
+            seen_shipments.add(key)
+            label = shipment.get('number') or 'shipment'
+            state = shipment.get('status') or 'shipped'
+            warnings.append({
+                'kind': 'shipment',
+                'message': (
+                    f'Order {order.get("project") or order.get("id")} has shipment {label} ({state}). '
+                    'Replacing the list does not change it.'
+                ),
+            })
+    return warnings
+
+
+def _replacement_effect(parsed, holders):
+    import packing
+    orders = load_orders()
+    by_id = {order.get('id'): order for order in orders if isinstance(order, dict)}
+    header = holders[0][0] if len({order.get('id') for order, _entry in holders}) == 1 else None
+    if header is None:
+        hits = packing.candidate_orders(parsed, orders)
+        header = packing.choose_packing_order(parsed, hits, orders)
+    plan = packing.allocate_packing_lines(parsed, orders, header=header)
+    new_lines = {}
+    if plan is None:
+        target = header or (holders[0][0] if holders else None)
+        if target is not None:
+            matched, _unmatched = packing.classify_rows(target, parsed)
+            new_lines = {target.get('id'): matched}
+    else:
+        new_lines = dict(plan.get('by_order') or {})
+    affected = {order.get('id') for order, _entry in holders}
+    affected.update(new_lines)
+    number = parsed.get('number') or ''
+    effects = []
+    for order_id in sorted(affected, key=lambda value: value or 0):
+        order = by_id.get(order_id)
+        if not order:
+            continue
+        before = packing.packing_progress(order)
+        after = _packed_after_replace(order, number, new_lines.get(order_id) or [])
+        effects.append({
+            'order_id': order_id,
+            'project': order.get('project') or '',
+            'company': order.get('company') or '',
+            'packed_before': before['totals']['packed'],
+            'ordered': before['totals']['ordered'],
+            'packed_after': after['packed'],
+            'status_before': STATUS_LABELS.get(order_status(order), order_status(order)),
+            'status_after': STATUS_LABELS.get(after['status'], after['status']),
+        })
+    return effects
+
+
+def _queue_packing_replacement(parsed, filename, stored, user, holders):
+    import packing
+    _order, entry = _preferred_packing_entry(holders)
+    diff = packing.packing_content_diff(entry, parsed)
+    number = str((parsed or {}).get('number') or '').strip().casefold()
+    rows = [
+        row for row in _load_pending_packing()
+        if str(row.get('number') or '').strip().casefold() != number
+    ]
+    next_id = max([int(row.get('id') or 0) for row in _load_pending_packing()] or [0]) + 1
+    record = {
+        'id': next_id,
+        'filename': filename,
+        'stored': stored,
+        'number': parsed.get('number') or '',
+        'parsed': parsed,
+        'uploaded_at': datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        'uploaded_by': user.get('email') or '',
+        'preview': {
+            'differences': diff or {},
+            'effect': _replacement_effect(parsed, holders),
+            'warnings': _replacement_warnings(holders),
+        },
+    }
+    rows.append(record)
+    _save_pending_packing(rows)
+    return record
+
+
+def _public_pending(record):
+    return {
+        'kind': 'changed',
+        'id': record.get('id'),
+        'filename': record.get('filename') or '',
+        'number': record.get('number') or '',
+        'preview': record.get('preview') or {},
+    }
+
+
 def _accept_packing_upload(filename, payload, user):
     import packing
     if not payload:
         parsed = {'rows': [], 'warnings': ['The file is empty.'], 'customer': '', 'project': '', 'po': '', 'number': '', 'rack': '', 'job': ''}
         stored = ''
-        return [_place_parsed_packing(parsed, filename, stored, user)]
+        return [_describe_upload_result(_place_parsed_packing(parsed, filename, stored, user), filename)]
     if len(payload) > 25 * 1024 * 1024:
         parsed = {'rows': [], 'warnings': ['The packing list is larger than 25 MB.'], 'customer': '', 'project': '', 'po': '', 'number': '', 'rack': '', 'job': ''}
-        return [_place_parsed_packing(parsed, filename, '', user)]
+        return [_describe_upload_result(_place_parsed_packing(parsed, filename, '', user), filename)]
     try:
         documents = packing.parse_packing_upload(filename, payload)
     except Exception:
@@ -10593,7 +11447,49 @@ def _accept_packing_upload(filename, payload, user):
             'customer': '', 'project': '', 'po': '', 'number': '', 'rack': '', 'job': '',
         }]
     stored = _write_packing_file('inbox', filename, payload)
-    return [_place_parsed_packing(parsed, filename, stored, user) for parsed in documents]
+    results = []
+    for parsed in documents:
+        number = str((parsed or {}).get('number') or '').strip()
+        holders = _current_lists_for_number(number) if (parsed or {}).get('rows') else []
+        if holders:
+            _order, entry = _preferred_packing_entry(holders)
+            if packing.packing_content_diff(entry, parsed) is None:
+                when = format_pacific(entry.get('uploaded_at')) or 'an earlier upload'
+                who = entry.get('uploaded_by') or 'unknown'
+                results.append({
+                    'kind': 'unchanged',
+                    'filename': filename,
+                    'number': number,
+                    'uploaded_at': entry.get('uploaded_at') or '',
+                    'uploaded_by': who,
+                    'message': f'{number} was already uploaded on {when} by {who}. Nothing changed.',
+                })
+                continue
+            pending = _queue_packing_replacement(parsed, filename, stored, user, holders)
+            shown = _public_pending(pending)
+            shown['filename'] = filename
+            results.append(shown)
+            continue
+        placed = _place_parsed_packing(parsed, filename, stored, user)
+        items = placed if isinstance(placed, list) else [placed]
+        for item in items:
+            results.append(_describe_upload_result(item, filename))
+    return results
+
+
+def _describe_upload_result(item, filename):
+    item = dict(item or {})
+    item['filename'] = filename
+    if item.get('kind'):
+        return item
+    if item.get('saved'):
+        item['kind'] = 'new'
+        item['number'] = (item.get('saved') or {}).get('number') or ''
+        return item
+    review = item.get('review') or {}
+    item['message'] = review.get('message') or 'The packing list was not saved.'
+    item['kind'] = 'error' if not (review.get('parsed') or {}).get('rows') else 'review'
+    return item
 
 
 @app.route('/api/packing-lists', methods=['GET'])
@@ -10619,7 +11515,11 @@ def list_packing_lists():
             'totals': progress['totals'],
             'lists': _packing_payload(order, True)['packing_lists'],
         })
-    return jsonify({'projects': groups, 'inbox': _prune_resolved_packing_inbox()})
+    return jsonify({
+        'projects': groups,
+        'inbox': _prune_resolved_packing_inbox(),
+        'pending': [_public_pending(row) for row in _load_pending_packing()],
+    })
 
 
 @app.route('/api/packing-lists', methods=['POST'])
@@ -10634,14 +11534,93 @@ def upload_packing_lists():
         return json_error('Choose at least one packing list.', 400)
     saved = []
     review = []
+    results = []
     for upload in uploads:
         payload = upload.read(25 * 1024 * 1024 + 1)
-        for result in _accept_packing_upload(upload.filename, payload, user):
+        try:
+            batch = _accept_packing_upload(upload.filename, payload, user)
+        except Exception:
+            logger.exception('Packing list %s was not read', upload.filename)
+            results.append({
+                'kind': 'error',
+                'filename': upload.filename,
+                'message': f'{upload.filename} could not be read.',
+            })
+            continue
+        for result in batch:
+            results.append(result)
             if result.get('saved'):
                 saved.append(result['saved'])
             if result.get('review'):
                 review.append(result['review'])
-    return jsonify({'saved': saved, 'review': review})
+    return jsonify({'saved': saved, 'review': review, 'results': results})
+
+
+@app.route('/api/packing-lists/replace', methods=['POST'])
+@module_required('orders')
+def replace_packing_list():
+    """Swap one saved packing list for a new version. Issued invoices are not changed."""
+    user = current_user()
+    if not staff_can_order(user):
+        return json_error('You do not have permission to upload packing lists.', 403)
+    data = json_body() or {}
+    if not data.get('confirm'):
+        return json_error('Confirm the replacement before the new version is saved.', 400)
+    try:
+        pending_id = int(data.get('id'))
+    except (TypeError, ValueError):
+        return json_error('Choose the packing list to replace.', 400)
+    rows = _load_pending_packing()
+    record = next((row for row in rows if row.get('id') == pending_id), None)
+    if not record:
+        return json_error('That replacement is no longer waiting.', 404)
+    placed = _place_parsed_packing(
+        record.get('parsed') or {}, record.get('filename') or '', record.get('stored') or '', user, replacing=True,
+    )
+    items = placed if isinstance(placed, list) else [placed]
+    saved = []
+    review = []
+    for item in items:
+        described = _describe_upload_result(item, record.get('filename') or '')
+        if described.get('saved'):
+            saved.append(described['saved'])
+        if described.get('review'):
+            review.append(described['review'])
+    if not saved:
+        message = (review[0].get('message') if review else '') or 'The new version was not saved.'
+        return json_error(message, 400)
+    _save_pending_packing([row for row in rows if row.get('id') != pending_id])
+    warnings = ((record.get('preview') or {}).get('warnings') or [])
+    return jsonify({
+        'saved': saved,
+        'review': review,
+        'warnings': warnings,
+        'number': record.get('number') or '',
+        'message': f'Packing list {record.get("number") or ""} replaced by {user.get("email") or "unknown"}.',
+    })
+
+
+@app.route('/api/packing-lists/pending/<int:pending_id>', methods=['DELETE'])
+@module_required('orders')
+def cancel_packing_replacement(pending_id):
+    user = current_user()
+    if not staff_can_order(user):
+        return json_error('You do not have permission to upload packing lists.', 403)
+    rows = _load_pending_packing()
+    if not any(row.get('id') == pending_id for row in rows):
+        return json_error('That replacement is no longer waiting.', 404)
+    _save_pending_packing([row for row in rows if row.get('id') != pending_id])
+    return jsonify({'cancelled': pending_id})
+
+
+@app.route('/api/packing-lists/recompute', methods=['POST'])
+@module_required('orders')
+def recompute_saved_packing_lists():
+    """Match saved packing lists again. Issued invoices and QuickBooks are not changed."""
+    user = current_user()
+    if user.get('role') != 'admin':
+        return json_error('Only an administrator can re-read packing lists.', 403)
+    return jsonify(recompute_packing_allocations(user))
 
 
 def _legacy_project(parsed):
@@ -10777,11 +11756,32 @@ def assign_packing_list(inbox_id):
     if str(visible.get('status') or '').lower() == 'delivered':
         return json_error('That order is already delivered.', 400)
     payload = _read_packing_file('inbox', record.get('stored'))
+    parsed = record.get('parsed') or {}
+    if packing.allocate_packing_lines(parsed, load_orders()) is not None:
+        placed = _place_split_packing(
+            parsed, record.get('filename') or '', record.get('stored') or '', user,
+            payload=payload, home_override=order_id,
+        )
+        if not placed or not any(row.get('saved') for row in placed):
+            review = next((row.get('review') for row in (placed or []) if row.get('review')), None)
+            return json_error((review or {}).get('message') or 'That packing list could not be saved.', 400)
+        _save_packing_inbox([row for row in inbox if row.get('id') != inbox_id])
+        _drop_stale_packing_inbox(record.get('filename') or '', parsed.get('number') or record.get('number') or '')
+        saved = next(row for row in load_orders() if row.get('id') == order_id)
+        progress = packing.packing_progress(saved)
+        current = next((row for row in reversed(saved.get('packing_lists') or []) if row.get('current', True)), {})
+        return jsonify({
+            'order_id': saved.get('id'),
+            'pack_status': progress['status'],
+            'pack_status_label': progress['status_label'],
+            'totals': progress['totals'],
+            'unmatched': current.get('unmatched') or [],
+        })
     stored = _write_packing_file(order_id, record.get('filename'), payload) if payload else ''
 
     def mutator(current):
         updated, _progress, _unmatched = _attach_packing_list(
-            current, record.get('parsed') or {}, user, record.get('filename') or '', stored,
+            current, parsed, user, record.get('filename') or '', stored,
         )
         return updated, None
 
@@ -10902,6 +11902,116 @@ def download_order_packing_list(order_id, list_id):
     return send_file(path, as_attachment=True, download_name=entry.get('filename') or 'packing-list')
 
 
+@app.route('/api/orders/<int:order_id>/packing-lists/<int:list_id>/assign-line', methods=['POST'])
+@module_required('orders')
+def assign_packing_line(order_id, list_id):
+    """Put one legacy or ambiguous line on an ERP order line the admin picks."""
+    user = current_user()
+    if user.get('role') != 'admin':
+        return json_error('Only an administrator can assign a packing line.', 403)
+    data = json_body() or {}
+    kind = str(data.get('kind') or 'legacy')
+    if kind not in {'legacy', 'ambiguous'}:
+        return json_error('Choose a legacy line or a line that needs review.', 400)
+    try:
+        index = int(data.get('index'))
+        target_id = int(data.get('order_id'))
+        serial = int(data.get('serial'))
+    except (TypeError, ValueError):
+        return json_error('Choose the order and the serial.', 400)
+    orders = load_orders()
+    source = next((row for row in orders if row.get('id') == order_id), None)
+    target = next((row for row in orders if row.get('id') == target_id), None)
+    if not source or not target:
+        return json_error('Not found', 404)
+    if target.get('legacy') or str(target.get('status') or '').lower() in {'voided', 'delivered'}:
+        return json_error('Choose an open ERP order.', 400)
+    if source.get('customer_id') != target.get('customer_id'):
+        return json_error('That order belongs to a different customer.', 400)
+    entry = next((row for row in (source.get('packing_lists') or []) if row.get('id') == list_id and row.get('current', True)), None)
+    if not entry:
+        return json_error('Not found', 404)
+    import packing
+    catalog = {row['serial']: row for row in packing.serial_catalog(target)}
+    if serial not in catalog:
+        return json_error('That serial is not on the chosen order.', 400)
+    bucket_name = 'legacy_lines' if kind == 'legacy' else 'ambiguous_lines'
+    bucket = list(entry.get(bucket_name) or [])
+    if index < 0 or index >= len(bucket):
+        return json_error('That line is no longer on this packing list.', 400)
+    line = bucket.pop(index)
+    entry[bucket_name] = bucket
+    if kind == 'ambiguous':
+        entry['unmatched'] = [
+            row for row in (entry.get('unmatched') or [])
+            if str(row.get('serial')) != str(line.get('serial'))
+        ]
+    assignments = list(entry.get('line_assignments') or [])
+    assignments.append({
+        'packing_serial': line.get('serial'),
+        'order_id': target_id,
+        'serial': serial,
+        'qty': line.get('qty') or 0,
+        'floor': line.get('floor') or '',
+        'description': line.get('description') or '',
+    })
+    entry['line_assignments'] = assignments
+    placed = {
+        'serial': serial,
+        'qty': line.get('qty') or 0,
+        'floor': line.get('floor') or '',
+        'description': line.get('description') or '',
+        'width_mm': line.get('width_mm'),
+        'height_mm': line.get('height_mm'),
+        'packing_serial': line.get('serial'),
+        'assigned': True,
+        'rack': line.get('rack') or entry.get('rack') or '',
+    }
+    if target_id == order_id:
+        entry.setdefault('lines', []).append(placed)
+    else:
+        lists = list(target.get('packing_lists') or [])
+        number = str(entry.get('number') or '')
+        host = next((row for row in lists if row.get('current', True) and str(row.get('number') or '') == number), None)
+        if host is None:
+            next_id = max([int(row.get('id') or 0) for row in lists] or [0]) + 1
+            host = {
+                'id': next_id,
+                'key': packing.list_key({'number': number, 'rack': entry.get('rack')}),
+                'current': True,
+                'number': number,
+                'rack': entry.get('rack') or '',
+                'rack_name': entry.get('rack_name') or '',
+                'racks': list(entry.get('racks') or []),
+                'date': entry.get('date') or '',
+                'customer': entry.get('customer') or '',
+                'project': entry.get('project') or '',
+                'filename': entry.get('filename') or '',
+                'stored': entry.get('stored') or '',
+                'uploaded_at': entry.get('uploaded_at') or '',
+                'uploaded_by': user.get('email') or '',
+                'lines': [],
+                'unmatched': [],
+                'legacy_lines': [],
+                'ambiguous_lines': [],
+                'receipt_home': False,
+            }
+            lists.append(host)
+            target['packing_lists'] = lists
+        host.setdefault('lines', []).append(placed)
+    for row in (source, target):
+        progress = packing.packing_progress(row)
+        row['pack_status'] = progress['status']
+        _sync_made_from_packing(row, user)
+    save_orders(orders)
+    import racks as rack_book
+    rack_book.sync_order_racks(source, user)
+    if target_id != order_id:
+        rack_book.sync_order_racks(target, user)
+    fresh = next(row for row in load_orders() if row.get('id') == order_id)
+    return jsonify(order_for_viewer(fresh, user, with_coverage=True))
+
+
 @app.route('/api/orders/<int:order_id>/packing-lists/<int:list_id>', methods=['DELETE'])
 @module_required('orders')
 def remove_packing_list(order_id, list_id):
@@ -10949,6 +12059,7 @@ def remove_packing_list(order_id, list_id):
             'old': _packing_status_label(order.get('pack_status')),
             'new': progress['status_label'] or 'Not packed',
         }])
+        _sync_made_from_packing(updated, user)
         return updated, None
 
     saved, error = update_order(order_id, mutator)
@@ -11886,7 +12997,7 @@ def _close_shipment_billing(order, user):
 
 
 def _invoices_visible(user):
-    rows = load_invoices()
+    rows = [row for row in load_invoices() if isinstance(row, dict)]
     if user.get('role') == 'customer':
         customer_id = user.get('customer_id')
         return [row for row in rows if row.get('customer_id') == customer_id]
@@ -13949,9 +15060,9 @@ def financial_overview():
     issuer = clean_text(request.args.get('issuer'), 8).lower()
     if issuer not in {'us', 'ca'}:
         issuer = ''
-    orders = load_orders()
-    invoices = load_invoices()
-    payments = load_payments()
+    orders = [row for row in load_orders() if isinstance(row, dict)]
+    invoices = [row for row in load_invoices() if isinstance(row, dict)]
+    payments = [row for row in load_payments() if isinstance(row, dict)]
     credit = _credit_body(customer, orders, invoices, payments, '', user)
     if issuer:
         credit['by_account'] = [

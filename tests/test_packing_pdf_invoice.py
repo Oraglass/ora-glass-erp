@@ -285,7 +285,7 @@ def test_real_packing_list_reads_parenthesis_serials_and_ignores_the_description
     assert parsed['total_pcs'] == 11
     assert [(row['serial'], row['qty']) for row in parsed['rows']] == [(1, 4), (2, 4), (6, 3)]
     assert parsed['parsed_pcs'] == 11
-    assert all(row['description'] == '' for row in parsed['rows'])
+    assert 'Solarban60' in parsed['rows'][0]['description'] or 'SuperSpacer' in parsed['rows'][0]['description']
     assert parsed['rows'][0]['width_mm'] == 686
     assert parsed['rows'][0]['height_mm'] == 1866
 
@@ -318,7 +318,12 @@ def test_partial_delivery_and_intercompany_do_not_wait_for_the_customer_invoice(
             {
                 'name': f'Unit {serial}', 'pcs': pcs, 'floor': f'W0{serial}',
                 'price_pc': 10, 'price_sqf': 10, 'sqf': 1, 'total': 10 * pcs,
-                'spec': _spec(),
+                'spec': {
+                    'glass1': 'Clear Glass 4mm', 'temper1': 'n/a',
+                    'width': {1: 686, 2: 651, 6: 685}.get(serial, 24),
+                    'height': {1: 1866, 2: 431, 6: 2230}.get(serial, 36),
+                    'unit': 'mm' if serial in {1, 2, 6} else 'in',
+                },
             }
             for serial, pcs in enumerate(pieces, start=1)
         ],

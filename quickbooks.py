@@ -273,7 +273,7 @@ def proven_company(row, links=None):
     erp_id = str(row.get('id') or '')
     if qbo_id and links:
         for link in links:
-            if link.get('kind') not in {'invoice', 'credit'}:
+            if not isinstance(link, dict) or link.get('kind') not in {'invoice', 'credit'}:
                 continue
             if str(link.get('qbo_id') or '') != qbo_id:
                 continue

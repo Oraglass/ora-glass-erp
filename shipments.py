@@ -505,6 +505,22 @@ def packing_lists_pdf_bytes(order):
                 info.get('size') or '', str(qty),
             ])
         sections.append(Table(data, colWidths=[0.7 * 72, 0.8 * 72, 2.3 * 72, 2.5 * 72, 0.9 * 72]))
+        legacy_rows = [line for line in (entry.get('legacy_lines') or []) if isinstance(line, dict)]
+        if legacy_rows:
+            sections.append(Paragraph('Legacy / not in ERP. Not packed and not invoiced.', styles['small']))
+            extra = [['Row', 'Floor', 'Build', 'Size mm', 'Pcs']]
+            for line in legacy_rows:
+                size = ''
+                if line.get('width_mm') not in (None, '') and line.get('height_mm') not in (None, ''):
+                    size = f"{line.get('width_mm')} x {line.get('height_mm')}"
+                extra.append([
+                    str(line.get('serial') or ''),
+                    str(line.get('floor') or ''),
+                    escape(str(line.get('description') or '')),
+                    size,
+                    str(line.get('qty') or ''),
+                ])
+            sections.append(Table(extra, colWidths=[0.6 * 72, 0.8 * 72, 3.2 * 72, 1.2 * 72, 0.5 * 72]))
         sections.append(Spacer(1, 8))
     return _slip_bytes('Packing List', order, sections, {'pcs': int(pcs), 'sqft': sqft, 'weight': weight})
 
@@ -559,7 +575,10 @@ def open_order_lines(order):
                 continue
         elif remaining_ship <= 0:
             continue
-        item = items[info['index']] if info['index'] < len(items) else {}
+        item = {}
+        index = info.get('index')
+        if isinstance(items, list) and isinstance(index, int) and 0 <= index < len(items) and isinstance(items[index], dict):
+            item = items[index]
         import currency_rules
         rate, _effective = currency_rules.rate_on((order or {}).get('date'))
         exported = production.line_export(
