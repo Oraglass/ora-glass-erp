@@ -1,7 +1,8 @@
 """A payment recorded with All issuers follows the invoices' company."""
 
 from billing import invoice_balance, money
-from storage import load_invoices, load_payments, save_customers, save_invoices
+from quickbooks import CANADA_REALM, US_REALM
+from storage import load_customers, load_invoices, load_payments, save_customers, save_invoices
 from tests.conftest import login, write_user
 
 
@@ -256,6 +257,104 @@ def test_unallocated_usd_stays_on_the_usd_account(client):
     })
     assert refused.status_code == 400
     assert 'Canada' in refused.get_json()['error']
+
+
+def _us_qbo_invoice(doc, total, opening=0, realm=US_REALM):
+    """An Ora Glass Inc invoice stored under the Canada company by mistake."""
+    row = _invoice(doc, total, 'ca', opening=opening)
+    row['source'] = 'quickbooks'
+    row['qbo_origin'] = True
+    row['imported'] = True
+    row['qbo_id'] = doc
+    row['qbo_doc_number'] = doc
+    if realm:
+        row['qbo_realm_id'] = realm
+    return row
+
+
+def test_mislabelled_us_invoices_record_on_ora_glass_inc(client):
+    write_user('admin@oraglass.us', 'admin')
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    _customer()
+    save_invoices([
+        _us_qbo_invoice('1020', 9821.75, opening=8560.63),
+        _us_qbo_invoice('1022', 1992.20, realm=''),
+        _us_qbo_invoice('1023', 12989.36),
+        _us_qbo_invoice('1024', 8291.68),
+        _invoice('9000', US_OPEN, 'us'),
+        _us_qbo_invoice('7001', 80, realm=CANADA_REALM),
+    ])
+    stored = {row['qbo_doc_number'] or row['number']: row for row in load_invoices()}
+    assert stored['1020']['issuer'] == 'us'
+    assert stored['1022']['issuer'] == 'us'
+    assert stored['1023']['issuer'] == 'us'
+    assert stored['1024']['issuer'] == 'us'
+    assert stored['9000']['issuer'] == 'us'
+    assert stored['7001']['issuer'] == 'ca'
+    again = {row['number']: row['issuer'] for row in load_invoices()}
+    assert again['1020'] == 'us'
+    assert again['7001'] == 'ca'
+    before = client.get('/api/financial?customer_id=open-windows&issuer=us').get_json()
+    assert _account_open(before, 'us') == money(OPEN + US_OPEN)
+    paid = client.post('/api/payments', json={
+        'customer_id': 'open-windows',
+        'date': '2026-12-10',
+        'amount': OPEN,
+        'currency': 'usd',
+        'method': 'cheque',
+        'reference': '',
+        'invoice_ids': [1020, 1022, 1023, 1024],
+    })
+    assert paid.status_code == 200, paid.get_json()
+    body = paid.get_json()
+    assert body['issuer'] == 'us'
+    assert body['amount'] == OPEN
+    assert body['unallocated'] == 0
+    assert [(row['target_id'], row['amount']) for row in body['allocations']] == [
+        (1020, 1261.12),
+        (1022, 1992.20),
+        (1023, 12989.36),
+        (1024, 8291.68),
+    ]
+    usa = client.get('/api/financial?customer_id=open-windows&issuer=us').get_json()
+    assert [row['date'] for row in usa['payments']] == ['2026-12-10']
+    assert usa['payments'][0]['amount'] == OPEN
+    assert _account_open(usa, 'us') == US_OPEN
+    canada = client.get('/api/financial?customer_id=open-windows&issuer=ca').get_json()
+    assert canada['payments'] == []
+    assert _account_open(canada, 'ca') == 80
+
+
+def test_open_windows_keeps_a_us_account_when_only_canada_was_stored(client):
+    save_customers({
+        'open-windows': {
+            'id': 'open-windows',
+            'name': 'Open Windows Inc',
+            'country': 'Canada',
+            'accounts_version': 1,
+            'home_entity': 'ca',
+            'credit_currency': 'cad',
+            'credit_limit': 0,
+            'tier': 'T2',
+            'status': 'active',
+            'accounts': {
+                'ca': {
+                    'entity': 'ca',
+                    'label': 'Ora Glass (Canada) Inc',
+                    'currency': 'cad',
+                    'gst': True,
+                    'credit_limit': 0,
+                    'credit_currency': 'cad',
+                    'qbo_id': '',
+                },
+            },
+        },
+    })
+    loaded = load_customers()['open-windows']
+    assert loaded['accounts']['us']['currency'] == 'usd'
+    assert loaded['accounts']['us']['gst'] is False
+    assert loaded['accounts']['ca']['currency'] == 'cad'
+    assert loaded['home_entity'] == 'ca'
 
 
 def test_record_payment_shows_a_failure_and_asks_before_saving(client):

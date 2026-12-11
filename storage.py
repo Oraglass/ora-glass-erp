@@ -557,7 +557,39 @@ def load_invoices():
     path = invoices_path()
     with lock_for(path):
         data = read_json(path, [])
-    return data if isinstance(data, list) else []
+    if not isinstance(data, list):
+        return []
+    if _INVOICE_COMPANY_FIX:
+        return data
+    return _with_invoice_companies(data)
+
+
+_INVOICE_COMPANY_FIX = False
+
+
+def _with_invoice_companies(data):
+    """Put QuickBooks invoices on the company that actually issued them.
+
+    The realm on the invoice wins over a stale issuer. This does not call QuickBooks.
+    """
+    global _INVOICE_COMPANY_FIX
+    _INVOICE_COMPANY_FIX = True
+    try:
+        import logging
+        import quickbooks
+        if quickbooks.correct_invoice_issuers(data):
+            save_invoices(data)
+            logging.getLogger('ora_glass.quickbooks').info(
+                'Corrected the issuing company on stored QuickBooks invoices.'
+            )
+    except Exception:
+        import logging
+        logging.getLogger('ora_glass.quickbooks').exception(
+            'Could not correct the issuing company on stored invoices'
+        )
+    finally:
+        _INVOICE_COMPANY_FIX = False
+    return data
 
 
 def save_invoices(invoices):

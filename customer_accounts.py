@@ -96,14 +96,21 @@ def ensure_accounts(customer):
         if is_open_windows(customer):
             customer['export_no_tax'] = True
             us = accounts.get('us') if isinstance(accounts.get('us'), dict) else None
-            if us:
-                limit = money(customer.get('credit_limit') or 0)
-                if us.get('currency') != 'usd' or us.get('gst') or us.get('credit_currency') != 'usd' or us.get('credit_limit') != limit:
-                    us['currency'] = 'usd'
-                    us['gst'] = False
-                    us['credit_currency'] = 'usd'
-                    us['credit_limit'] = limit
-                    changed = True
+            if not us:
+                # Open Windows is billed by Ora Glass Inc in USD. A Canada-only
+                # record still needs that account, or a USD payment is refused.
+                customer['accounts']['us'] = _account_body(customer, 'us')
+                if customer.get('home_entity') not in ENTITIES:
+                    customer['home_entity'] = 'us'
+                us = customer['accounts']['us']
+                changed = True
+            limit = money(customer.get('credit_limit') or 0)
+            if us.get('currency') != 'usd' or us.get('gst') or us.get('credit_currency') != 'usd' or us.get('credit_limit') != limit:
+                us['currency'] = 'usd'
+                us['gst'] = False
+                us['credit_currency'] = 'usd'
+                us['credit_limit'] = limit
+                changed = True
             return changed
         # A customer saved before the country was known has one automatic account.
         # Move it when the country now says which company they belong to.

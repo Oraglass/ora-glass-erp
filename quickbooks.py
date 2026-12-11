@@ -223,6 +223,98 @@ def save_settings(settings):
     _save('qbo_settings.json', store)
 
 
+_OPEN_WINDOW_NAMES = {'open windows', 'open windows inc'}
+
+
+def company_for_realm(realm_id):
+    """The Ora Glass company that owns this QuickBooks realm. Empty when unknown."""
+    realm_id = str(realm_id or '').strip()
+    if not realm_id:
+        return ''
+    if realm_id == US_REALM:
+        return 'us'
+    if realm_id == CANADA_REALM:
+        return 'ca'
+    found = connection_for_realm(realm_id)
+    return found if found in {'us', 'ca'} else ''
+
+
+def _open_windows_document(row):
+    customer_id = str((row or {}).get('customer_id') or '')
+    name = str((row or {}).get('company') or '').strip().casefold()
+    return customer_id == 'open-windows' or name in _OPEN_WINDOW_NAMES
+
+
+def _from_quickbooks(row):
+    row = row or {}
+    return bool(
+        row.get('qbo_origin')
+        or row.get('imported')
+        or row.get('qbo_id')
+        or row.get('source') == 'quickbooks'
+    )
+
+
+def proven_company(row, links=None):
+    """The issuing company proved by QuickBooks data already stored here.
+
+    A realm id wins. Open Windows USD invoices that came from QuickBooks and
+    have no Canada realm are Ora Glass Inc. Anything else is left unchanged.
+    This does not call QuickBooks.
+    """
+    if not isinstance(row, dict):
+        return ''
+    realm_company = company_for_realm(row.get('qbo_realm_id'))
+    if realm_company:
+        return realm_company
+    link_realm = ''
+    link_connection = ''
+    qbo_id = str(row.get('qbo_id') or '')
+    erp_id = str(row.get('id') or '')
+    if qbo_id and links:
+        for link in links:
+            if link.get('kind') not in {'invoice', 'credit'}:
+                continue
+            if str(link.get('qbo_id') or '') != qbo_id:
+                continue
+            if erp_id and str(link.get('erp_id') or '') not in {'', erp_id}:
+                continue
+            link_realm = company_for_realm(link.get('realm_id'))
+            if link_realm:
+                return link_realm
+            connection = link.get('connection') or 'us'
+            if connection in {'us', 'ca'}:
+                link_connection = connection
+            break
+    currency = str(row.get('currency') or '').lower()
+    if _open_windows_document(row) and currency == 'usd' and _from_quickbooks(row):
+        return 'us'
+    return link_connection
+
+
+def correct_invoice_issuers(invoices, links=None):
+    """Rewrite a stale issuer when stored QuickBooks data proves the company.
+
+    Returns True when a row changed. Does not read or write files, and does not
+    call QuickBooks.
+    """
+    if links is None:
+        links = load_links()
+    changed = False
+    for invoice in invoices or []:
+        if not isinstance(invoice, dict):
+            continue
+        wanted = proven_company(invoice, links)
+        if not wanted:
+            continue
+        stored = str(invoice.get('issuer') or '').strip().lower()
+        if stored == wanted:
+            continue
+        invoice['issuer'] = wanted
+        changed = True
+    return changed
+
+
 def _wrong_canada_open_windows(row):
     """Customer 2 in the Canada company is not Open Windows Inc."""
     return (

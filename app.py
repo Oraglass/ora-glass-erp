@@ -1509,6 +1509,10 @@ def bootstrap_once():
         _migrate_igu_names()
     except Exception:
         logger.exception('IGU name normalization failed')
+    try:
+        load_invoices()
+    except Exception:
+        logger.exception('Invoice company correction failed')
     _state['bootstrapped'] = True
 
 
