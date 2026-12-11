@@ -388,7 +388,9 @@ def load_orders():
     path = orders_path()
     with lock_for(path):
         data = read_json(path, [])
-    return data if isinstance(data, list) else []
+    if not isinstance(data, list):
+        return []
+    return [row for row in data if isinstance(row, dict)]
 
 
 def save_orders(orders):
@@ -560,8 +562,9 @@ def load_invoices():
     if not isinstance(data, list):
         return []
     if _INVOICE_COMPANY_FIX:
-        return data
-    return _with_invoice_companies(data)
+        return [row for row in data if isinstance(row, dict)]
+    _with_invoice_companies(data)
+    return [row for row in data if isinstance(row, dict)]
 
 
 _INVOICE_COMPANY_FIX = False
@@ -611,7 +614,9 @@ def load_payments():
     path = payments_path()
     with lock_for(path):
         data = read_json(path, [])
-    return data if isinstance(data, list) else []
+    if not isinstance(data, list):
+        return []
+    return [row for row in data if isinstance(row, dict)]
 
 
 def save_payments(payments):
