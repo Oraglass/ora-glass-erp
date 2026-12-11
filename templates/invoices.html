@@ -10,6 +10,8 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#f5f5f5}
 .card{background:white;border-radius:8px;padding:20px;margin-bottom:16px}
 .filters,.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:12px 0}
 .filters select,.filters input,.row input,.row select,textarea{padding:8px;border:1px solid #ddd;border-radius:4px;font-size:13px}
+#inv-order,#cn-order{min-width:min(100%,420px);max-width:100%}
+#inv-order-search{min-width:180px}
 .btn{background:#C41E3A;color:white;border:none;padding:8px 16px;border-radius:4px;cursor:pointer}
 .btn.secondary{background:#fff;color:#333;border:1px solid #ccc}
 table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
@@ -97,8 +99,10 @@ h2,h3{color:#333}
 <p class="note">Additional services. The total is a tax-free subtotal. Link an order to fill the customer, or choose a customer for a standalone invoice. The due date starts from that customer's payment terms and can be changed.</p>
 <form id="invoice-form">
 <div class="row">
+<input id="inv-order-search" type="search" placeholder="Find an order" aria-label="Find an order">
 <select id="inv-order" aria-label="Order"><option value="">No order</option></select>
 <select id="inv-customer" aria-label="Customer"></select>
+<input id="inv-project" placeholder="Project" aria-label="Project">
 <input id="inv-due" type="date" aria-label="Due date">
 </div>
 <div id="inv-lines"></div>
@@ -327,6 +331,7 @@ function applyQuery() {
   const pay = document.getElementById('pay-customer');
   if (filter && [...filter.options].some(option => option.value === customer)) filter.value = customer;
   if (pay && customer && [...pay.options].some(option => option.value === customer)) pay.value = customer;
+  if (typeof renderInvoiceOrders === 'function') renderInvoiceOrders();
 }
 async function loadCustomers() {
   if (!STAFF) { applyQuery(); return []; }
@@ -739,13 +744,58 @@ function readLines(box) {
     unit_price: row.querySelector('.price').value
   }));
 }
+let invoiceOrders = [];
+function orderChoiceNumber(order) {
+  return String(order.number || order.id || '');
+}
+function orderChoiceLabel(order) {
+  const number = orderChoiceNumber(order);
+  const project = String(order.project || '').trim();
+  const po = String(order.po || '').trim();
+  let label = project ? number + ' - ' + project : number;
+  if (po) label += ' · ' + (/^po\b/i.test(po) ? po : 'PO ' + po);
+  return label;
+}
+function orderBooksIssuer(order) {
+  if (order.issuer === 'us' || order.issuer === 'ca') return order.issuer;
+  return String(order.currency || 'usd').toLowerCase() === 'cad' ? 'ca' : 'us';
+}
+function renderInvoiceOrders() {
+  const search = document.getElementById('inv-order-search');
+  const queryText = search ? search.value.trim().toLowerCase() : '';
+  const filter = document.getElementById('filter-invoice-customer');
+  const customer = filter && filter.value ? filter.value : '';
+  const issuer = selectedIssuer();
+  const current = document.getElementById('inv-order').value;
+  const creditCurrent = document.getElementById('cn-order').value;
+  const rows = invoiceOrders.filter(order => {
+    if (String(order.status || '').toLowerCase() === 'voided') return false;
+    if (customer && order.customer_id !== customer) return false;
+    if (issuer && orderBooksIssuer(order) !== issuer) return false;
+    if (!queryText) return true;
+    const haystack = (orderChoiceLabel(order) + ' ' + (order.company || '')).toLowerCase();
+    return haystack.indexOf(queryText) >= 0;
+  }).sort((left, right) => {
+    const day = String(right.date || right.approved_at || '').localeCompare(String(left.date || left.approved_at || ''));
+    if (day) return day;
+    return Number(right.id || 0) - Number(left.id || 0);
+  });
+  const options = '<option value="">No order</option>' + rows.map(order => {
+    const label = orderChoiceLabel(order);
+    return '<option value="' + esc(order.id) + '" data-customer="' + esc(order.customer_id) + '" data-project="' + esc(order.project || '') + '" title="' + esc(label) + '">' + esc(label) + '</option>';
+  }).join('');
+  const invoiceSelect = document.getElementById('inv-order');
+  const creditSelect = document.getElementById('cn-order');
+  invoiceSelect.innerHTML = options;
+  creditSelect.innerHTML = options;
+  if ([...invoiceSelect.options].some(option => option.value === current)) invoiceSelect.value = current;
+  if ([...creditSelect.options].some(option => option.value === creditCurrent)) creditSelect.value = creditCurrent;
+}
 async function loadOrders() {
   if (!CAN_ISSUE) return;
   const res = await fetch('/api/orders');
-  const orders = res.ok ? await res.json() : [];
-  const options = '<option value="">No order</option>' + orders.map(order => '<option value="' + esc(order.id) + '" data-customer="' + esc(order.customer_id) + '">' + esc(order.id) + ' ' + esc(order.company) + '</option>').join('');
-  document.getElementById('inv-order').innerHTML = options;
-  document.getElementById('cn-order').innerHTML = options;
+  invoiceOrders = res.ok ? await res.json() : [];
+  renderInvoiceOrders();
   const invoices = await fetch('/api/invoices?type=invoice');
   const rows = invoices.ok ? await invoices.json() : [];
   document.getElementById('cn-invoice').innerHTML = '<option value="">No invoice</option>' + rows.filter(row => !row.voided).map(row => '<option value="' + esc(row.id) + '" data-customer="' + esc(row.customer_id) + '">' + esc(row.number) + ' ' + esc(row.company) + '</option>').join('');
@@ -773,8 +823,16 @@ if (CAN_ISSUE) {
   document.getElementById('cn-add-line').addEventListener('click', () => { document.getElementById('cn-lines').insertAdjacentHTML('beforeend', lineRow()); });
   document.getElementById('inv-order').addEventListener('change', () => {
     const option = document.getElementById('inv-order').selectedOptions[0];
-    if (option && option.getAttribute('data-customer')) document.getElementById('inv-customer').value = option.getAttribute('data-customer');
+    const project = document.getElementById('inv-project');
+    if (option && option.value) {
+      if (option.getAttribute('data-customer')) document.getElementById('inv-customer').value = option.getAttribute('data-customer');
+      if (project) project.value = option.getAttribute('data-project') || '';
+    } else if (project) {
+      project.value = '';
+    }
   });
+  const orderSearch = document.getElementById('inv-order-search');
+  if (orderSearch) orderSearch.addEventListener('input', renderInvoiceOrders);
   document.getElementById('cn-order').addEventListener('change', () => {
     const option = document.getElementById('cn-order').selectedOptions[0];
     if (option && option.getAttribute('data-customer')) document.getElementById('cn-customer').value = option.getAttribute('data-customer');
@@ -786,10 +844,13 @@ if (CAN_ISSUE) {
   document.getElementById('invoice-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const orderId = document.getElementById('inv-order').value;
+    const issuer = selectedIssuer();
     const res = await fetch('/api/invoices', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
       doc_type: 'invoice',
       order_id: orderId || null,
       customer_id: orderId ? null : document.getElementById('inv-customer').value,
+      project: document.getElementById('inv-project').value,
+      issuer: issuer || undefined,
       due_date: document.getElementById('inv-due').value,
       lines: readLines(document.getElementById('inv-lines'))
     })});
@@ -831,6 +892,7 @@ if (filterIssuer) filterIssuer.addEventListener('change', () => {
   const payIssuer = document.getElementById('pay-issuer');
   if (payIssuer) payIssuer.value = filterIssuer.value;
   fillCustomerSelects();
+  if (typeof renderInvoiceOrders === 'function') renderInvoiceOrders();
   loadInvoices();
   loadPayments();
   loadCredit();
@@ -840,6 +902,7 @@ if (payIssuer) payIssuer.addEventListener('change', () => {
   const invoiceIssuer = document.getElementById('filter-issuer');
   if (invoiceIssuer) invoiceIssuer.value = payIssuer.value;
   fillCustomerSelects();
+  if (typeof renderInvoiceOrders === 'function') renderInvoiceOrders();
   loadInvoices();
   loadPayments();
   loadCredit();
@@ -849,6 +912,7 @@ if (filterCustomer) filterCustomer.addEventListener('change', () => {
   const pay = document.getElementById('pay-customer');
   if (pay && [...pay.options].some(option => option.value === filterCustomer.value)) pay.value = filterCustomer.value;
   rememberFilters();
+  if (typeof renderInvoiceOrders === 'function') renderInvoiceOrders();
   const currency = document.getElementById('pay-currency');
   if (currency) delete currency.dataset.locked;
   pickedIds = [];

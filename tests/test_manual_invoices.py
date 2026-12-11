@@ -65,6 +65,7 @@ def test_linked_and_standalone_invoices_and_credit_notes(client):
     assert body['customer_id'] == 'harbor'
     assert body['company'] == 'Harbor Glass'
     assert body['order_id'] == 7
+    assert body['project'] == 'Lobby'
     assert body['total'] == 200
     assert body['tax_free'] is True
     assert body['audit'][0]['action'] == 'created'
@@ -137,9 +138,14 @@ def test_linked_and_standalone_invoices_and_credit_notes(client):
     assert body['number'] in numbers
     assert credit['number'] in numbers
 
+    listed_invoices = client.get('/api/invoices?type=invoice&customer_id=harbor').get_json()
+    linked_row = next(row for row in listed_invoices if row['id'] == body['id'])
+    assert linked_row['project'] == 'Lobby'
     pdf = client.get(f"/api/invoices/{body['id']}/pdf")
     assert pdf.status_code == 200
     assert pdf.data.startswith(b'%PDF')
+    from tests.test_quote_export import pdf_text
+    assert b'Project: Lobby' in pdf_text(pdf.data)
     credit_pdf = client.get(f"/api/invoices/{credit['id']}/pdf")
     assert credit_pdf.status_code == 200
     assert credit_pdf.data.startswith(b'%PDF')
@@ -167,5 +173,63 @@ def test_linked_and_standalone_invoices_and_credit_notes(client):
     assert b'Create credit note' in admin_page.data
     html = admin_page.data.decode()
     assert 'Choose a customer' in html
+    assert 'id="inv-order-search"' in html
+    assert 'id="inv-project"' in html
+    assert "number + ' - ' + project" in html
+    assert 'data-project=' in html
+    assert 'orderBooksIssuer' in html
     assert 'if (filter && filter.value) return filter.value;' in html
     assert html.index('if (filter && filter.value) return filter.value;') < html.index('if (pay && pay.value) return pay.value;')
+    assert "label += ' · '" in html
+    orders = client.get('/api/orders').get_json()
+    lobby = next(row for row in orders if row['id'] == 7)
+    assert lobby['project'] == 'Lobby'
+    assert lobby['issuer'] == 'us'
+
+
+def test_an_invoice_without_a_project_uses_the_linked_order(client):
+    from storage import save_invoices
+    _books()
+    save_orders([{
+        'id': 8,
+        'customer_id': 'harbor',
+        'company': 'Harbor Glass',
+        'project': 'AF17.0359.VLD.vlad.Triple G',
+        'po': 'PO-44',
+        'currency': 'cad',
+        'status': 'approved',
+        'total': 10,
+        'items': [],
+        'date': '2026-12-11',
+    }])
+    save_invoices([{
+        'id': 3,
+        'number': 'INV-3',
+        'doc_type': 'invoice',
+        'source': 'manual',
+        'order_id': 8,
+        'customer_id': 'harbor',
+        'company': 'Harbor Glass',
+        'project': '',
+        'currency': 'cad',
+        'issuer': 'ca',
+        'kind': 'customer',
+        'items': [{'description': 'Service', 'qty': 1, 'unit_price': 10, 'total': 10, 'name': 'Service', 'pcs': 1, 'price_pc': 10}],
+        'lines': [{'description': 'Service', 'qty': 1, 'unit_price': 10, 'total': 10}],
+        'total': 10,
+        'balance': 10,
+        'invoice_date': '2026-12-11',
+        'due_date': '2026-12-26',
+        'voided': False,
+        'status': 'unpaid',
+    }])
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    listed = client.get('/api/invoices?customer_id=harbor&issuer=ca').get_json()
+    assert listed[0]['project'] == 'AF17.0359.VLD.vlad.Triple G'
+    from tests.test_quote_export import pdf_text
+    pdf = pdf_text(client.get('/api/invoices/3/pdf').data)
+    assert b'Project: AF17.0359.VLD.vlad.Triple G' in pdf
+    orders = client.get('/api/orders').get_json()
+    triple = next(row for row in orders if row['id'] == 8)
+    assert triple['issuer'] == 'ca'
+    assert triple['po'] == 'PO-44'
