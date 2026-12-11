@@ -161,6 +161,7 @@ h2,h3{color:#333}
 <p class="note">Tick the open invoices this payment covers. The amount is applied in the order you tick them. An invoice that is only partly covered stays on the list with its remaining balance.</p>
 <div id="open-invoice-list"></div>
 <p class="note" id="allocation-preview"></p>
+<p class="error" id="payment-error" hidden role="alert"></p>
 <button class="btn" type="submit">Record payment</button>
 </form>
 {% else %}
@@ -248,8 +249,8 @@ function selectedIssuer() {
   const payIssuer = document.getElementById('pay-issuer');
   const panel = document.getElementById('invoice-panel');
   if (panel && !panel.hidden && invoiceIssuer) return invoiceIssuer.value;
-  if (payIssuer && payIssuer.value) return payIssuer.value;
-  return (invoiceIssuer && invoiceIssuer.value) || '';
+  if (payIssuer) return payIssuer.value;
+  return invoiceIssuer ? invoiceIssuer.value : '';
 }
 function query() {
   const params = new URLSearchParams(location.search);
@@ -570,9 +571,9 @@ function pickerTable(invoices, ids, group) {
     const checked = index >= 0 ? ' checked' : '';
     const order = index >= 0 ? String(index + 1) : '';
     const label = 'Select ' + invoiceLabel(row);
-    return '<tr><td><input type="checkbox" data-pick="' + esc(group) + '" data-id="' + esc(row.id) + '"' + checked + ' aria-label="' + esc(label) + '"></td><td class="order">' + esc(order) + '</td><td>' + esc(row.number) + '</td><td>' + esc(row.qbo_doc_number || '') + '</td><td>' + esc(row.invoice_date || '') + '</td><td class="num">' + money(row.currency, row.total) + '</td><td class="num">' + money(row.currency, row.balance) + '</td><td><span class="badge ' + esc(row.status) + '">' + esc(row.status_label) + '</span></td></tr>';
+    return '<tr><td><input type="checkbox" data-pick="' + esc(group) + '" data-id="' + esc(row.id) + '"' + checked + ' aria-label="' + esc(label) + '"></td><td class="order">' + esc(order) + '</td><td>' + esc(row.number) + '</td><td>' + esc(row.issuer_label || '') + '</td><td>' + esc(row.qbo_doc_number || '') + '</td><td>' + esc(row.invoice_date || '') + '</td><td class="num">' + money(row.currency, row.total) + '</td><td class="num">' + money(row.currency, row.balance) + '</td><td><span class="badge ' + esc(row.status) + '">' + esc(row.status_label) + '</span></td></tr>';
   }).join('');
-  return '<table class="pick-table"><thead><tr><th></th><th class="order">Order</th><th>Invoice</th><th>QuickBooks</th><th>Date</th><th class="num">Total</th><th class="num">Open balance</th><th>Status</th></tr></thead><tbody>' + body + '</tbody></table>';
+  return '<table class="pick-table"><thead><tr><th></th><th class="order">Order</th><th>Invoice</th><th>Company</th><th>QuickBooks</th><th>Date</th><th class="num">Total</th><th class="num">Open balance</th><th>Status</th></tr></thead><tbody>' + body + '</tbody></table>';
 }
 function renderPickers() {
   const openBox = document.getElementById('open-invoice-list');
@@ -650,8 +651,9 @@ async function loadOpenInvoices() {
     renderPickers();
     return;
   }
-  const issuer = selectedIssuer() || (currency.value === 'cad' ? 'ca' : 'us');
-  const params = new URLSearchParams({customer_id: customer.value, currency: issuer === 'ca' ? 'cad' : 'usd', issuer: issuer, balance: 'open', type: 'invoice'});
+  const issuer = selectedIssuer();
+  const params = new URLSearchParams({customer_id: customer.value, currency: currency.value, balance: 'open', type: 'invoice'});
+  if (issuer) params.set('issuer', issuer);
   const res = await fetch('/api/invoices?' + params.toString());
   openInvoices = res.ok ? await res.json() : [];
   const visible = new Set(openInvoices.map(row => String(row.id)));
@@ -940,25 +942,50 @@ if (sendUnsynced) {
     loadPayments();
   });
 }
+function showPaymentError(message) {
+  const box = document.getElementById('payment-error');
+  if (!box) return;
+  box.hidden = !message;
+  box.textContent = message || '';
+}
 const form = document.getElementById('payment-form');
 if (form) {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const res = await fetch('/api/payments', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({
-        customer_id: document.getElementById('pay-customer').value,
-        date: document.getElementById('pay-date').value,
-        amount: document.getElementById('pay-amount').value,
-        currency: document.getElementById('pay-currency').value,
-        method: document.getElementById('pay-method').value,
-        reference: document.getElementById('pay-reference').value,
-        notes: document.getElementById('pay-notes').value,
-        invoice_ids: pickedIds.map(id => Number(id))
-      })
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) { alert(body.error || 'Could not record the payment'); return; }
+    showPaymentError('');
+    if (!confirmAction('Are you sure you want to record this payment?')) return;
+    const payload = {
+      customer_id: document.getElementById('pay-customer').value,
+      date: document.getElementById('pay-date').value,
+      amount: document.getElementById('pay-amount').value,
+      currency: document.getElementById('pay-currency').value,
+      method: document.getElementById('pay-method').value,
+      reference: document.getElementById('pay-reference').value,
+      notes: document.getElementById('pay-notes').value,
+      invoice_ids: pickedIds.map(id => Number(id))
+    };
+    const issuer = selectedIssuer();
+    if (issuer) payload.issuer = issuer;
+    let res;
+    try {
+      res = await fetch('/api/payments', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+      });
+    } catch (error) {
+      const message = 'Could not record the payment. Check the connection and try again.';
+      showPaymentError(message);
+      alert(message);
+      return;
+    }
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body || !body.id) {
+      const message = (body && body.error) || 'Could not record the payment.';
+      showPaymentError(message);
+      alert(message);
+      return;
+    }
+    if (body.qbo_error) showPaymentError('Payment recorded. QuickBooks did not record it: ' + body.qbo_error);
     const customer = document.getElementById('pay-customer').value;
     const currency = document.getElementById('pay-currency');
     const locked = currency ? currency.dataset.locked : '';
