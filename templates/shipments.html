@@ -59,11 +59,37 @@ function render(rows) {
       + '<td class="num">' + esc(line.not_packed != null ? line.not_packed : line.bo_qty) + '</td>'
       + '<td class="num">' + esc(line.ready_to_ship || 0) + '</td></tr>').join('');
     const ship = Number(order.ready_to_ship) > 0 ? '<button type="button" class="btn" data-ship="' + esc(order.id) + '">Ship packed pieces</button>' : '';
-    return '<details class="card" open><summary><a href="/orders/' + esc(order.id) + '">Order ' + esc(order.id) + '</a> · ' + esc(order.company) + ' · ' + esc(order.project || '') + '</summary>'
-      + ship
+    const markQb = order.can_mark_qb ? '<button type="button" class="btn" data-mark-qb="' + esc(order.id) + '">Mark invoiced in QuickBooks</button>' : '';
+    const pending = order.qb_pending ? ' · Pending QB link' : '';
+    return '<details class="card" open><summary><a href="/orders/' + esc(order.id) + '">Order ' + esc(order.id) + '</a> · ' + esc(order.company) + ' · ' + esc(order.project || '') + pending + '</summary>'
+      + ship + markQb
       + '<table><thead><tr><th>Serial</th><th>Floor</th><th>Product</th><th>Size</th><th class="num">Packed</th><th class="num">Shipped</th><th class="num">BO</th><th class="num">Ready to ship</th></tr></thead><tbody>'
       + lines + '</tbody></table></details>';
   }).join('');
+  box.querySelectorAll('[data-mark-qb]').forEach(button => {
+    button.addEventListener('click', async () => {
+      if (!window.confirm('Mark this order invoiced in QuickBooks? The ERP will not create an invoice or send anything to QuickBooks.')) return;
+      const typed = window.prompt('QuickBooks invoice number, if you have it. Leave blank to link it later.', '');
+      if (typed === null) return;
+      const res = await fetch('/api/orders/' + encodeURIComponent(button.getAttribute('data-mark-qb')) + '/quickbooks-invoice', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({confirm: true, number: typed})
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (res.status === 409 && payload.needs_acknowledgement) {
+        if (!window.confirm(payload.error || 'This order already has an ERP invoice. Continue?')) return;
+        const again = await fetch('/api/orders/' + encodeURIComponent(button.getAttribute('data-mark-qb')) + '/quickbooks-invoice', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({confirm: true, number: typed, acknowledge_existing: true})
+        });
+        if (!again.ok) { const body = await again.json().catch(() => ({})); alert(body.error || 'Could not mark the order'); return; }
+        load();
+        return;
+      }
+      if (!res.ok) { alert(payload.error || 'Could not mark the order'); return; }
+      load();
+    });
+  });
   box.querySelectorAll('[data-ship]').forEach(button => {
     button.addEventListener('click', async () => {
       const res = await fetch('/api/orders/' + encodeURIComponent(button.getAttribute('data-ship')) + '/ship-packed', {

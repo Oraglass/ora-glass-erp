@@ -362,7 +362,7 @@ function renderInvoices(rows) {
     body.innerHTML = '<tr><td colspan="10" style="color:#666">No invoices found</td></tr>';
     return;
   }
-  body.innerHTML = rows.map(row => '<tr><td><a href="/invoices/' + esc(row.id) + '" data-invoice="' + esc(row.id) + '">' + esc(row.number) + '</a></td><td>' + esc(row.type_label || 'Invoice') + '</td><td>' + esc(row.issuer_label || '') + ' · ' + esc(String(row.currency || '').toUpperCase()) + '</td><td>' + esc(row.invoice_date) + '</td><td>' + esc(row.company) + '</td><td>' + esc(row.project || '-') + '</td><td class="num">' + money(row.currency, row.total) + '</td><td class="num">' + money(row.currency, row.balance) + '</td><td><span class="badge ' + esc(row.status) + '">' + esc(row.status_label) + '</span></td><td>' + esc(row.due_date || '') + '</td></tr>').join('');
+  body.innerHTML = rows.map(row => '<tr><td><a href="/invoices/' + esc(row.id) + '" data-invoice="' + esc(row.id) + '">' + esc(row.number) + '</a></td><td>' + esc(row.type_label || 'Invoice') + '</td><td>' + esc(row.issuer_label || '') + ' · ' + esc(String(row.currency || '').toUpperCase()) + '</td><td>' + esc(row.invoice_date) + '</td><td>' + esc(row.company) + '</td><td>' + esc(row.linked_label || row.project || '-') + '</td><td class="num">' + money(row.currency, row.total) + '</td><td class="num">' + money(row.currency, row.balance) + '</td><td><span class="badge ' + esc(row.status) + '">' + esc(row.status_label) + '</span></td><td>' + esc(row.due_date || '') + '</td></tr>').join('');
 }
 function closeInvoiceModal(updateUrl) {
   const modal = document.getElementById('invoice-modal');

@@ -3290,6 +3290,7 @@ def _open_shipment_rows(user):
             logger.exception('Skipped order %s on the open shipments list', order.get('id'))
             continue
         if row:
+            row.update(_qb_order_view(order, user))
             rows.append(row)
     rows.sort(key=lambda row: row.get('id') or 0)
     return rows
@@ -8163,8 +8164,39 @@ def _limit_to_unbilled(order, items, kind):
     return kept
 
 
+def _marked_in_quickbooks(order):
+    manual = (order or {}).get('qb_manual')
+    return isinstance(manual, dict) and bool(manual.get('at'))
+
+
+def _qb_order_view(order, user):
+    """What the order page shows about a QuickBooks invoice that was not created here."""
+    import qb_links
+    manual = order.get('qb_manual') if isinstance(order.get('qb_manual'), dict) else {}
+    marked = _marked_in_quickbooks(order)
+    payment = qb_links.payment_view(order.get('id')) if marked else {'pending': False, 'paid': False, 'invoices': []}
+    staff = bool(user) and user.get('role') != 'customer'
+    can_mark = staff and can_issue_invoices(user) and order_status(order) != 'voided' and not marked
+    paid_link = marked and qb_links.any_paid(order.get('id'))
+    return {
+        'qb_manual': marked,
+        'qb_marked_by': manual.get('by') or '',
+        'qb_marked_at': manual.get('at') or '',
+        'qb_marked_at_label': format_pacific(manual.get('at')) if marked else '',
+        'qb_numbers': qb_links.typed_numbers(order) if marked else [],
+        'qb_invoices': payment.get('invoices') or [],
+        'qb_pending': marked and payment.get('pending'),
+        'qb_paid': bool(payment.get('paid')),
+        'qb_balance': payment.get('balance'),
+        'can_mark_qb': can_mark,
+        'can_unmark_qb': staff and can_issue_invoices(user) and marked and not paid_link,
+    }
+
+
 def _customer_invoice_state(order):
     """Ready as soon as packed pieces are not yet invoiced. Invoiced only when every piece is billed."""
+    if _marked_in_quickbooks(order):
+        return 'invoiced', 'Invoiced'
     if (order or {}).get('legacy'):
         return 'not_invoiced', 'Not invoiced'
     if order.get('remake') and not order.get('charge_customer'):
@@ -8204,6 +8236,8 @@ def _customer_invoice_state(order):
 
 
 def _can_invoice_packed(order):
+    if _marked_in_quickbooks(order):
+        return False
     if (order or {}).get('legacy') or not (order or {}).get('packing_lists'):
         return False
     if order.get('remake') and not order.get('charge_customer'):
@@ -8536,6 +8570,7 @@ def order_for_viewer(order, user, with_coverage=False):
     base['invoice_state_label'] = invoice_label
     base['needs_intercompany'] = _needs_intercompany(order)
     base['can_invoice_packed'] = _can_invoice_packed(order)
+    base.update(_qb_order_view(order, user))
     linked_quote = None
     if order.get('quote_id'):
         linked_quote = next((row for row in load_quotes() if row.get('id') == order.get('quote_id')), None)
@@ -10160,6 +10195,12 @@ def set_order_status(order_id):
                 changes.append({'field': 'shipments', 'action': 'kept', 'new': 'Billing follows the shipments.'})
             elif updated.get('invoice_id') or updated.get('customer_invoice_id'):
                 changes.append({'field': 'invoice', 'action': 'kept', 'new': 'The existing invoice is kept.'})
+            elif _marked_in_quickbooks(updated):
+                changes.append({
+                    'field': 'invoice',
+                    'action': 'kept',
+                    'new': 'Invoiced in QuickBooks. No ERP invoice was created.',
+                })
             else:
                 issued, issue_error = _issue_delivery_invoices(updated, user)
                 if issue_error:
@@ -12248,6 +12289,8 @@ def ship_packed_pieces(order_id):
 
 def _issue_packed_customer_invoice(order, user, quantities=None):
     """Customer invoice for packed pieces that are not on a customer invoice yet."""
+    if _marked_in_quickbooks(order):
+        return None, None
     if quantities is None:
         quantities = _unbilled_packed(order, 'customer')
     if not quantities:
@@ -12298,6 +12341,8 @@ def _issue_packed_customer_invoice(order, user, quantities=None):
 
 def _issue_packed_intercompany(order, user):
     """Ora Glass Inc bills Ora Glass (Canada) Inc for packed pieces not yet on an intercompany invoice."""
+    if _marked_in_quickbooks(order):
+        return None, None
     if (order or {}).get('combined_intercompany_invoice_id'):
         return None, None
     quantities = _unbilled_packed(order, 'intercompany')
@@ -12322,6 +12367,196 @@ def _issue_packed_intercompany(order, user):
     return _issue_shipment_invoice(order, shipment, user, False)
 
 
+def _native_erp_invoices(order):
+    """Invoices the ERP created for this order. Synced QuickBooks invoices are not included."""
+    found = []
+    for invoice in load_invoices():
+        if not isinstance(invoice, dict) or invoice.get('voided'):
+            continue
+        if invoice.get('order_id') != (order or {}).get('id'):
+            continue
+        if invoice.get('doc_type') == 'credit_note':
+            continue
+        if invoice.get('source') == 'quickbooks' or invoice.get('qbo_origin'):
+            continue
+        found.append(invoice)
+    return found
+
+
+def _link_synced_invoices_for_customer(customer_id):
+    import qb_links
+    for invoice in load_invoices():
+        if invoice.get('customer_id') != customer_id:
+            continue
+        qb_links.attach_synced_invoice(invoice)
+
+
+@app.route('/api/orders/quickbooks-pending', methods=['GET'])
+@module_required('orders')
+def quickbooks_pending_orders():
+    """Orders marked invoiced in QuickBooks that are not linked to a synced invoice yet."""
+    user = current_user()
+    import qb_links
+    rows = []
+    for order in qb_links.pending_orders(orders_visible_to(user, load_orders())):
+        manual = order.get('qb_manual') or {}
+        rows.append({
+            'id': order.get('id'),
+            'number': order.get('number') or str(order.get('id') or ''),
+            'company': order.get('company') or '',
+            'project': order.get('project') or '',
+            'qb_numbers': qb_links.typed_numbers(order),
+            'qb_marked_at_label': format_pacific(manual.get('at')),
+            'qb_marked_by': manual.get('by') or '',
+        })
+    return jsonify(rows)
+
+
+@app.route('/api/orders/<int:order_id>/quickbooks-invoice', methods=['POST'])
+@module_required('orders')
+def mark_invoiced_in_quickbooks(order_id):
+    """Record that this order was invoiced in QuickBooks. Does not create an ERP or QBO invoice."""
+    user = current_user()
+    if not can_issue_invoices(user):
+        return json_error('You do not have permission to mark an order invoiced.', 403)
+    data = json_body() or {}
+    if not data.get('confirm'):
+        return json_error('Confirm before marking this order invoiced in QuickBooks.', 400)
+    visible = next((row for row in orders_visible_to(user, load_orders()) if row.get('id') == order_id), None)
+    if not visible:
+        return json_error('Not found', 404)
+    if order_status(visible) == 'voided':
+        return json_error('This order is voided and cannot be invoiced.', 400)
+    if _marked_in_quickbooks(visible):
+        return json_error('This order is already marked invoiced in QuickBooks.', 400)
+    existing = _native_erp_invoices(visible)
+    if existing and not data.get('acknowledge_existing'):
+        return jsonify({
+            'needs_acknowledgement': True,
+            'error': 'This order already has an ERP invoice. Marking it does not change that invoice, and the ERP will not create another.',
+            'invoices': [{'id': row.get('id'), 'number': row.get('number')} for row in existing],
+        }), 409
+    import qb_links
+    numbers = qb_links.parse_numbers(data.get('number'))
+
+    def mutator(order):
+        if _marked_in_quickbooks(order):
+            return None, 'This order is already marked invoiced in QuickBooks.'
+        updated = dict(order)
+        updated['qb_manual'] = {
+            'at': datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+            'by': user.get('email') or '',
+            'numbers': numbers,
+        }
+        detail = ', '.join(numbers) if numbers else 'no number entered yet'
+        _stamp_log(updated, user, [{
+            'field': 'invoice',
+            'action': 'kept',
+            'new': f'Marked invoiced in QuickBooks ({detail}). No ERP invoice was created.',
+        }])
+        return updated, None
+
+    saved, error = update_order(order_id, mutator)
+    if error == 'Not found':
+        return json_error('Not found', 404)
+    if error:
+        return json_error(error, 400)
+    _link_synced_invoices_for_customer(saved.get('customer_id'))
+    fresh = next(row for row in load_orders() if row.get('id') == order_id)
+    return jsonify(order_for_viewer(fresh, user, with_coverage=True))
+
+
+@app.route('/api/orders/<int:order_id>/quickbooks-invoice', methods=['DELETE'])
+@module_required('orders')
+def unmark_invoiced_in_quickbooks(order_id):
+    user = current_user()
+    if not can_issue_invoices(user):
+        return json_error('You do not have permission to change this order.', 403)
+    data = json_body() or {}
+    if not data.get('confirm'):
+        return json_error('Confirm before undoing the QuickBooks invoice mark.', 400)
+    visible = next((row for row in orders_visible_to(user, load_orders()) if row.get('id') == order_id), None)
+    if not visible:
+        return json_error('Not found', 404)
+    if not _marked_in_quickbooks(visible):
+        return json_error('This order is not marked invoiced in QuickBooks.', 400)
+    import qb_links
+    if qb_links.any_paid(order_id):
+        return json_error('This order is linked to a paid QuickBooks invoice. It cannot be unmarked.', 400)
+
+    def mutator(order):
+        updated = dict(order)
+        updated.pop('qb_manual', None)
+        _stamp_log(updated, user, [{
+            'field': 'invoice',
+            'action': 'kept',
+            'new': 'QuickBooks invoice mark removed. The order is not invoiced in the ERP.',
+        }])
+        return updated, None
+
+    saved, error = update_order(order_id, mutator)
+    if error:
+        return json_error(error if error != 'Not found' else 'Not found', 400 if error != 'Not found' else 404)
+    qb_links.forget_order(order_id)
+    fresh = next(row for row in load_orders() if row.get('id') == order_id)
+    return jsonify(order_for_viewer(fresh, user, with_coverage=True))
+
+
+@app.route('/api/orders/<int:order_id>/quickbooks-invoices', methods=['GET'])
+@module_required('orders')
+def quickbooks_invoice_choices(order_id):
+    user = current_user()
+    if not can_issue_invoices(user):
+        return json_error('You do not have permission to link a QuickBooks invoice.', 403)
+    order = next((row for row in orders_visible_to(user, load_orders()) if row.get('id') == order_id), None)
+    if not order:
+        return json_error('Not found', 404)
+    import qb_links
+    return jsonify(qb_links.choices_for_order(order))
+
+
+@app.route('/api/orders/<int:order_id>/quickbooks-invoice/links', methods=['POST'])
+@module_required('orders')
+def link_quickbooks_invoice(order_id):
+    user = current_user()
+    if not can_issue_invoices(user):
+        return json_error('You do not have permission to link a QuickBooks invoice.', 403)
+    data = json_body() or {}
+    if not data.get('confirm'):
+        return json_error('Confirm before linking this QuickBooks invoice.', 400)
+    order = next((row for row in orders_visible_to(user, load_orders()) if row.get('id') == order_id), None)
+    if not order:
+        return json_error('Not found', 404)
+    if not _marked_in_quickbooks(order):
+        return json_error('Mark the order invoiced in QuickBooks before linking an invoice.', 400)
+    try:
+        invoice_id = int(data.get('invoice_id'))
+    except (TypeError, ValueError):
+        return json_error('Choose a QuickBooks invoice.', 400)
+    import qb_links
+    allowed = {row.get('id') for row in qb_links.choices_for_order(order)}
+    if invoice_id not in allowed:
+        return json_error('That invoice is not a synced QuickBooks invoice for this customer.', 400)
+    qb_links.remember_link(order_id, invoice_id, user.get('email') or '', auto=False)
+
+    def mutator(current):
+        number = next(
+            (row.get('qbo_doc_number') or row.get('number') for row in load_invoices() if row.get('id') == invoice_id),
+            invoice_id,
+        )
+        updated = dict(current)
+        _stamp_log(updated, user, [{
+            'field': 'invoice',
+            'action': 'kept',
+            'new': f'Linked QuickBooks invoice {number}.',
+        }])
+        return updated, None
+
+    update_order(order_id, mutator)
+    fresh = next(row for row in load_orders() if row.get('id') == order_id)
+    return jsonify(order_for_viewer(fresh, user, with_coverage=True))
+
+
 @app.route('/api/orders/<int:order_id>/customer-invoice', methods=['POST'])
 @module_required('orders')
 def invoice_completed_order(order_id):
@@ -12338,6 +12573,8 @@ def invoice_completed_order(order_id):
         return json_error('This remake is not charged to the customer.', 400)
     if visible.get('legacy'):
         return json_error('Legacy jobs are not invoiced in the ERP. There is no quote price to bill.', 400)
+    if _marked_in_quickbooks(visible):
+        return json_error('This order is marked invoiced in QuickBooks. The ERP will not create an invoice for it.', 400)
     data = json_body() or {}
 
     def mutator(order):
@@ -12544,6 +12781,8 @@ def _canada_books_customer():
 
 
 def _issue_delivery_invoices(order, user):
+    if _marked_in_quickbooks(order):
+        return None, None
     import quickbooks
     import tax_numbers
     customer = load_customers().get(order.get('customer_id') or '') or {}
@@ -12940,6 +13179,8 @@ def _issue_shipment_invoice(order, shipment, user, include_extras):
 
 def _issue_final_customer_invoice(order, user):
     """One invoice for the whole order. Used for US orders when shipping is complete, and for Canada."""
+    if _marked_in_quickbooks(order):
+        return None, None
     import customer_accounts
     if order.get('remake') and not order.get('charge_customer'):
         return None, None
@@ -12975,6 +13216,8 @@ def _issue_final_customer_invoice(order, user):
 
 
 def _close_shipment_billing(order, user):
+    if _marked_in_quickbooks(order):
+        return None
     progress = shipments.shipment_progress(order)
     mode = _billing_mode(order)
     if not progress['fully_shipped']:
@@ -13035,6 +13278,19 @@ def _invoice_project(invoice):
 def _present_invoice(invoice, payments):
     view = dict(invoice)
     view['project'] = _invoice_project(invoice)
+    import qb_links
+    linked = []
+    for order in qb_links.linked_orders(invoice.get('id')):
+        linked.append({
+            'id': order.get('id'),
+            'number': order.get('number') or str(order.get('id') or ''),
+            'project': order.get('project') or '',
+        })
+    view['linked_orders'] = linked
+    if linked:
+        view['linked_label'] = ', '.join(
+            row['project'] or row['number'] for row in linked
+        )
     view['shipment_notes'] = _printed_shipment_note(invoice.get('shipment_notes'))
     view.pop('price_addon_percent', None)
     view['doc_type'] = document_type(invoice)

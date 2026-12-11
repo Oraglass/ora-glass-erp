@@ -180,6 +180,7 @@ details.section > summary h3{display:inline}
 {% if staff_view and stale_packed_count is defined and stale_packed_count %}
 <p class="note" id="stale-packed-alert" style="background:#fff6f7;border:1px solid #f0c9d0;color:#9f1830;border-radius:8px;padding:12px"><a href="/dashboard#stale-packed-orders">{{ stale_packed_count }} packed {{ 'order has' if stale_packed_count == 1 else 'orders have' }} been packed for more than {{ stale_packed_days }} days and {{ 'is' if stale_packed_count == 1 else 'are' }} not shipped or delivered.</a> No email is sent.</p>
 {% endif %}
+{% if staff_view %}<div id="qb-pending"></div>{% endif %}
 {% if note %}<p class="note">{{ note }}</p>{% endif %}
 <p class="note" id="price-note"></p>
 <div class="filters">
@@ -411,6 +412,17 @@ function orderVoidLink(order) {
   if (!order.can_void) return '';
   return '<button type="button" class="btn small secondary" id="list-void-' + esc(order.id) + '" data-list-void="' + esc(order.id) + '" title="Void">Void</button>';
 }
+function qbPicker(order) {
+  if (!order.qb_manual || !STAFF) return '';
+  return '<div id="qb-link-box"><p class="note">Link a synced QuickBooks invoice. One invoice can cover several orders, and this order can be on more than one invoice.</p>'
+    + '<div class="filters"><input id="qb-link-search" type="search" placeholder="Search number, date, or memo" aria-label="Search QuickBooks invoices">'
+    + '<select id="qb-link-choice" aria-label="QuickBooks invoice"><option value="">Choose a QuickBooks invoice</option></select>'
+    + '<button type="button" class="btn small" id="qb-link-save">Link QB invoice</button></div></div>';
+}
+function orderQbLink(order) {
+  if (!order.can_mark_qb) return '';
+  return '<button type="button" class="btn small" data-mark-qb="' + esc(order.id) + '">Mark invoiced in QuickBooks</button>';
+}
 function orderInvoiceLink(order) {
   if (!STAFF || order.legacy || order.status === 'voided') return '';
   if (order.remake && !order.charge_customer) return '';
@@ -425,7 +437,7 @@ function orderInvoiceLink(order) {
   return '<button type="button" class="btn small" id="list-invoice-' + esc(order.id) + '" data-list-invoice="' + esc(order.id) + '" data-needs-intercompany="' + (order.needs_intercompany ? '1' : '0') + '" data-fully-packed="' + fullyPacked + '" title="Invoice">Invoice</button>';
 }
 function orderMenu(order) {
-  const items = [orderInvoiceLink(order), orderBehalfLink(order), orderVoidLink(order), orderPdfLink(order), orderExcelLink(order)].filter(Boolean);
+  const items = [orderInvoiceLink(order), orderQbLink(order), orderBehalfLink(order), orderVoidLink(order), orderPdfLink(order), orderExcelLink(order)].filter(Boolean);
   if (!items.length) return '';
   return '<div class="row-more"><button type="button" class="row-more-btn" aria-label="More actions" aria-expanded="false" title="Invoice, void, PDF, and Excel">⋯</button><div class="row-menu" hidden>' + items.join('') + '</div></div>';
 }
@@ -467,6 +479,8 @@ function shortInvoiceState(order) {
 function listStatus(order) {
   const status = shortOrderStatus(order);
   let html = badgeLink(order, 'status', status.status, status.text, 'status-badge-' + order.id, status.status, status.full);
+  if (order.qb_pending) html += badgeLink(order, 'invoice', 'partial', 'Pending QB link', 'qb-pending-' + order.id, '', 'Marked invoiced in QuickBooks, not linked yet');
+  if (order.qb_paid) html += badgeLink(order, 'invoice', 'invoiced', 'Paid', 'qb-paid-' + order.id, '', 'The linked QuickBooks invoice is paid');
   if (order.remake) html += badgeLink(order, 'remake', 'remake', 'Remake', 'remake-badge-' + order.id, '', 'Remake');
   if (order.legacy) html += badgeLink(order, 'legacy', 'legacy', 'Legacy', 'legacy-badge-' + order.id, '', 'Legacy');
   if (order.pack_status_label) html += badgeLink(order, 'pack', order.pack_status || 'partial', packBadgeLabel(order, true), 'pack-badge-' + order.id, '', (order.pack_status_label || '') + ' ' + ((order.packing_totals || {}).packed || 0) + '/' + ((order.packing_totals || {}).ordered || 0));
@@ -1006,6 +1020,8 @@ function renderDetail(order) {
   if (CAN_STATUS && order.status === 'approved') secondary.push('<button type="button" class="btn" id="mark-sent">Mark sent to production</button>');
   if (CAN_STATUS && order.status === 'sent') secondary.push('<button type="button" class="btn" id="mark-made">Mark made</button>');
   if (CAN_STATUS && order.status === 'made') secondary.push('<button type="button" class="btn" id="mark-delivered">Mark delivered</button>');
+  if (order.can_mark_qb) primary.push('<button type="button" class="btn" id="mark-qb" data-mark-qb="' + esc(order.id) + '">Mark invoiced in QuickBooks</button>');
+  if (order.can_unmark_qb) primary.push('<button type="button" class="btn secondary" id="unmark-qb" data-unmark-qb="' + esc(order.id) + '">Undo QuickBooks invoice</button>');
   let buttons = primary.join('');
   if (secondary.length > 1) buttons += '<details class="more"><summary class="btn secondary">More</summary><div class="more-menu">' + secondary.join('') + '</div></details>';
   else buttons += secondary.join('');
@@ -1085,6 +1101,13 @@ function renderDetail(order) {
     const fx = {% if show_fx_rate %}(doc.fx_rate ? 'FXUSDCAD ' + esc(doc.fx_rate) : ''){% else %}''{% endif %};
     return '<tr><td><a href="/invoices/' + esc(doc.id) + '">' + esc(doc.number) + '</a></td><td>' + esc(kind) + '</td><td>' + esc(company) + '</td><td>' + esc(String(doc.currency || '').toUpperCase()) + '</td><td>' + fx + '</td><td>' + (doc.voided ? 'Void' : '') + (doc.qbo_warning ? ' <a class="error" href="' + esc(doc.qbo_settings_url || '/settings/quickbooks') + '">' + esc(doc.qbo_warning) + '</a>' : '') + '</td></tr>';
   }).join('');
+  const qbRows = (order.qb_invoices || []).map(row => '<tr><td><a href="/invoices/' + esc(row.id) + '">' + esc(row.number) + '</a></td><td>' + esc(row.invoice_date || '') + '</td><td class="num">' + esc(row.balance) + '</td><td>' + esc(row.status) + '</td><td>' + esc(row.memo || '') + '</td></tr>').join('');
+  const qbNote = order.qb_manual
+    ? '<p class="note" id="qb-marked">Marked invoiced in QuickBooks' + (order.qb_marked_at_label ? ' on ' + esc(order.qb_marked_at_label) : '') + (order.qb_marked_by ? ' by ' + esc(order.qb_marked_by) : '') + (order.qb_numbers && order.qb_numbers.length ? '. Number ' + esc(order.qb_numbers.join(', ')) : '') + '.</p>'
+      + (order.qb_pending ? '<p class="note" id="qb-pending-note">Pending QB link. The invoice has not been matched yet.</p>' : '')
+      + (qbRows ? '<table id="qb-linked"><thead><tr><th>QB invoice</th><th>Date</th><th class="num">Balance</th><th>Status</th><th>Memo</th></tr></thead><tbody>' + qbRows + '</tbody></table>' : '')
+      + (order.can_unmark_qb ? '' : '')
+    : '';
   const invoiceBody = invoiceRows
     ? '<table><thead><tr><th>Number</th><th>Kind</th><th>Company</th><th>Currency</th><th>FX</th><th></th></tr></thead><tbody>' + invoiceRows + '</tbody></table>'
     : (invoice || '<p class="note">No invoices yet.</p>');
@@ -1101,11 +1124,12 @@ function renderDetail(order) {
     + remakesBlock(order)
     + packingBlock(order)
     + shipmentSection
-    + sectionBlock('Invoices', '', 'Customer and intercompany invoices for this order.', invoiceBadge(order, false) + invoiceBody, 'invoices')
+    + sectionBlock('Invoices', '', 'Customer and intercompany invoices for this order.', invoiceBadge(order, false) + qbNote + qbPicker(order) + invoiceBody, 'invoices')
     + drawingBlock
     + coverageSection
     + changelogBlock(order);
   bindAppendImport(order, payload => { if (payload.order) renderDetail(payload.order); });
+  setupQbLink(order);
   const sent = document.getElementById('mark-sent');
   const made = document.getElementById('mark-made');
   const delivered = document.getElementById('mark-delivered');
@@ -1761,6 +1785,81 @@ async function loadPacking() {
   if ((body.inbox || []).length || pending.length) renderPackingReview({saved: [], review: body.inbox, results: pending});
   else review.innerHTML = '';
 }
+async function markQb(orderId) {
+  if (!window.confirm('Mark this order invoiced in QuickBooks? The ERP will not create an invoice or send anything to QuickBooks.')) return;
+  const typed = window.prompt('QuickBooks invoice number, if you have it. Leave blank to link it later. Several numbers can be separated by commas.', '');
+  if (typed === null) return;
+  const body = {confirm: true, number: typed};
+  let res = await fetch('/api/orders/' + encodeURIComponent(orderId) + '/quickbooks-invoice', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  });
+  let payload = await res.json().catch(() => ({}));
+  if (res.status === 409 && payload.needs_acknowledgement) {
+    const listed = (payload.invoices || []).map(row => row.number || row.id).join(', ');
+    if (!window.confirm((payload.error || 'This order already has an ERP invoice.') + (listed ? ' ' + listed : '') + ' Continue?')) return;
+    body.acknowledge_existing = true;
+    res = await fetch('/api/orders/' + encodeURIComponent(orderId) + '/quickbooks-invoice', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+    });
+    payload = await res.json().catch(() => ({}));
+  }
+  if (!res.ok) { alert(payload.error || 'Could not mark the order'); return; }
+  if (document.getElementById('order-detail')) renderDetail(payload);
+  load();
+}
+async function unmarkQb(orderId) {
+  if (!window.confirm('Undo the QuickBooks invoice mark? The order will no longer be treated as invoiced.')) return;
+  const res = await fetch('/api/orders/' + encodeURIComponent(orderId) + '/quickbooks-invoice', {
+    method: 'DELETE', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({confirm: true})
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) { alert(payload.error || 'Could not undo the mark'); return; }
+  if (document.getElementById('order-detail')) renderDetail(payload);
+  load();
+}
+function setupQbLink(order) {
+  const select = document.getElementById('qb-link-choice');
+  if (!select || !order.qb_manual) return;
+  fetch('/api/orders/' + encodeURIComponent(order.id) + '/quickbooks-invoices').then(res => res.ok ? res.json() : []).then(rows => {
+    const search = document.getElementById('qb-link-search');
+    const draw = () => {
+      const queryText = (search && search.value || '').trim().toLowerCase();
+      const shown = rows.filter(row => !queryText || (String(row.number) + ' ' + String(row.invoice_date) + ' ' + String(row.memo || '')).toLowerCase().indexOf(queryText) >= 0);
+      const current = select.value;
+      select.innerHTML = '<option value="">Choose a QuickBooks invoice</option>' + shown.map(row => '<option value="' + esc(row.id) + '">' + esc(row.number) + ' · ' + esc(row.invoice_date) + ' · ' + esc(row.total) + ' · balance ' + esc(row.balance) + (row.memo ? ' · ' + esc(row.memo) : '') + (row.linked ? ' · linked' : '') + '</option>').join('');
+      if ([...select.options].some(option => option.value === current)) select.value = current;
+    };
+    draw();
+    if (search) search.oninput = draw;
+  });
+  const save = document.getElementById('qb-link-save');
+  if (save) save.onclick = async () => {
+    if (!select.value) { alert('Choose a QuickBooks invoice.'); return; }
+    if (!window.confirm('Link this QuickBooks invoice to the order?')) return;
+    const res = await fetch('/api/orders/' + encodeURIComponent(order.id) + '/quickbooks-invoice/links', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({confirm: true, invoice_id: Number(select.value)})
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) { alert(payload.error || 'Could not link the invoice'); return; }
+    renderDetail(payload);
+  };
+}
+document.addEventListener('click', event => {
+  const mark = event.target.closest('[data-mark-qb]');
+  if (mark) { markQb(mark.getAttribute('data-mark-qb')); return; }
+  const undo = event.target.closest('[data-unmark-qb]');
+  if (undo) unmarkQb(undo.getAttribute('data-unmark-qb'));
+});
+async function loadQbPending() {
+  const box = document.getElementById('qb-pending');
+  if (!box || !STAFF) return;
+  const res = await fetch('/api/orders/quickbooks-pending');
+  if (!res.ok) return;
+  const rows = await res.json();
+  if (!rows.length) { box.innerHTML = ''; return; }
+  box.innerHTML = '<p class="note" id="qb-pending-list"><strong>Pending QB link.</strong> ' + rows.map(row => '<a href="/orders/' + encodeURIComponent(row.id) + '">' + esc(row.project || row.number || row.id) + '</a>').join(', ') + '</p>';
+}
 async function load() {
   if (FOCUS) {
     const detail = await fetch('/api/orders/' + FOCUS);
@@ -1775,6 +1874,7 @@ async function load() {
   if (priceNote) priceNote.textContent = PRICES ? '' : 'Prices are not shown on this account.';
   render(orders);
   await loadPacking();
+  loadQbPending();
 }
 const orderFilter = document.getElementById('order-filter');
 if (orderFilter) orderFilter.addEventListener('click', load);

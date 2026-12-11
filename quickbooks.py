@@ -1345,6 +1345,9 @@ def _import_one_open_invoice(row, customer_id):
     balance = money(row.get('Balance') if row.get('Balance') is not None else row.get('TotalAmt'))
     if existing:
         _apply_qbo_balance(existing, row)
+        import qb_links
+        fresh = next((item for item in load_invoices() if item.get('id') == existing.get('id')), existing)
+        qb_links.attach_synced_invoice(fresh)
         return 'refreshed'
     if balance <= 0.009:
         return 'ignored'
@@ -1448,6 +1451,8 @@ def _store_open_invoice(row, customer_id):
         'invoice', stored['id'], row.get('Id'), row.get('SyncToken'), 'qbo',
         realm_id=_active_realm(),
     )
+    import qb_links
+    qb_links.attach_synced_invoice(stored)
     return 'created'
 
 
