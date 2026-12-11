@@ -8,7 +8,10 @@ import os
 import re
 from datetime import datetime, timezone
 
-from storage import atomic_write_json, data_dir, load_invoices, load_orders, load_payments, lock_for, read_json
+from storage import (
+    atomic_write_json, data_dir, load_customers, load_invoices, load_orders,
+    load_payments, lock_for, read_json,
+)
 
 
 def _path():
@@ -228,11 +231,21 @@ def document_is_credit(invoice):
     return (invoice or {}).get('doc_type') == 'credit_note'
 
 
+def manual_invoicing_enabled(customer_id):
+    customer = load_customers().get(customer_id or '') or {}
+    return bool(customer.get('qb_manual_invoicing'))
+
+
 def pending_orders(orders):
-    """Marked invoiced in QuickBooks, and not linked to an invoice yet."""
+    """Marked invoiced in QuickBooks, and not linked to an invoice yet.
+
+    Only customers who still have the temporary switch on are listed.
+    """
     found = []
     for order in orders or []:
         if not isinstance(order, dict) or not is_marked(order):
+            continue
+        if not manual_invoicing_enabled(order.get('customer_id')):
             continue
         if links_for_order(order.get('id')):
             continue

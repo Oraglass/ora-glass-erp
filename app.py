@@ -1016,6 +1016,7 @@ def public_customer(customer_id, customer, tiers, user_count, orders=None, invoi
         'minimum_sqf_per_piece': _percent(customer.get('minimum_sqf_per_piece'), 100000),
         'rack_alert_days': _rack_alert_days(customer),
         'show_overdue_racks': bool(customer.get('show_overdue_racks')),
+        'qb_manual_invoicing': bool(customer.get('qb_manual_invoicing')),
         'status': customer.get('status') or 'active',
         'user_count': user_count,
     }
@@ -1425,6 +1426,8 @@ def apply_customer_fields(customer, data, tiers, creating):
         customer['rack_alert_days'] = days
     if creating or 'show_overdue_racks' in data:
         customer['show_overdue_racks'] = bool(data.get('show_overdue_racks'))
+    if 'qb_manual_invoicing' in data:
+        customer['qb_manual_invoicing'] = bool(data.get('qb_manual_invoicing'))
     return None
 
 
@@ -1517,6 +1520,10 @@ def bootstrap_once():
         recompute_packing_allocations({'email': 'system', 'role': 'admin', 'name': 'System'})
     except Exception:
         logger.exception('Packing list recompute failed')
+    try:
+        _enable_open_windows_manual_invoicing()
+    except Exception:
+        logger.exception('Open Windows manual QuickBooks invoicing was not enabled')
     _state['bootstrapped'] = True
 
 
@@ -8169,6 +8176,30 @@ def _marked_in_quickbooks(order):
     return isinstance(manual, dict) and bool(manual.get('at'))
 
 
+def _customer_allows_manual_qb(order):
+    """Temporary per-customer switch. Missing means off. Already marked orders are unchanged."""
+    customer = load_customers().get((order or {}).get('customer_id') or '') or {}
+    return bool(customer.get('qb_manual_invoicing'))
+
+
+def _enable_open_windows_manual_invoicing():
+    """Turn the temporary switch on for Open Windows once. A later off is left off."""
+    customers = load_customers()
+    changed = False
+    for customer_id, customer in list(customers.items()):
+        if not isinstance(customer, dict):
+            continue
+        if 'qb_manual_invoicing' in customer:
+            continue
+        name = str(customer.get('name') or '').strip().casefold()
+        if customer_id == 'open-windows' or name in {'open windows', 'open windows inc'}:
+            customer['qb_manual_invoicing'] = True
+            changed = True
+    if changed:
+        save_customers(customers)
+        logger.info('Open Windows can be invoiced manually in QuickBooks until that switch is turned off.')
+
+
 def _qb_order_view(order, user):
     """What the order page shows about a QuickBooks invoice that was not created here."""
     import qb_links
@@ -8176,7 +8207,10 @@ def _qb_order_view(order, user):
     marked = _marked_in_quickbooks(order)
     payment = qb_links.payment_view(order.get('id')) if marked else {'pending': False, 'paid': False, 'invoices': []}
     staff = bool(user) and user.get('role') != 'customer'
-    can_mark = staff and can_issue_invoices(user) and order_status(order) != 'voided' and not marked
+    can_mark = (
+        staff and can_issue_invoices(user) and order_status(order) != 'voided'
+        and not marked and _customer_allows_manual_qb(order)
+    )
     paid_link = marked and qb_links.any_paid(order.get('id'))
     return {
         'qb_manual': marked,
@@ -12427,6 +12461,8 @@ def mark_invoiced_in_quickbooks(order_id):
         return json_error('Not found', 404)
     if order_status(visible) == 'voided':
         return json_error('This order is voided and cannot be invoiced.', 400)
+    if not _customer_allows_manual_qb(visible):
+        return json_error('This customer is invoiced in the ERP. Manual QuickBooks invoicing is off.', 400)
     if _marked_in_quickbooks(visible):
         return json_error('This order is already marked invoiced in QuickBooks.', 400)
     existing = _native_erp_invoices(visible)

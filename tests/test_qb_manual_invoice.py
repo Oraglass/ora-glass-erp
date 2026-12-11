@@ -188,11 +188,53 @@ def test_a_customer_cannot_mark_another_companys_order(client):
     client.post('/logout')
     assert login(client, 'admin@oraglass.us').status_code == 302
     assert _mark(client, 8, '').status_code == 200
-    assert _mark(client, 3, '').status_code == 200
+    refused_maple = _mark(client, 3, '')
+    assert refused_maple.status_code == 400
+    assert 'off' in refused_maple.get_json()['error'].lower()
     client.post('/logout')
     assert login(client, 'buyer@open.example').status_code == 302
     pending = client.get('/api/orders/quickbooks-pending').get_json()
     assert [row['id'] for row in pending] == [8]
+
+
+def test_manual_quickbooks_invoicing_is_only_for_open_windows_until_turned_off(client):
+    from storage import load_customers, save_customers
+    _users(client)
+    customers = load_customers()
+    customers['harbor'] = {
+        'id': 'harbor', 'name': 'Harbor Glass', 'tier': 'T2', 'status': 'active',
+        'payment_terms': 'Net 30', 'credit_currency': 'usd',
+    }
+    customers['open-windows']['name'] = 'Open Windows Inc'
+    save_customers(customers)
+    _order(order_id=8, project='AF30.0019.STV.0.Derek')
+    _order(order_id=11, project='Harbor lobby', customer_id='harbor', status='sent')
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    enabled = load_customers()
+    assert enabled['open-windows']['qb_manual_invoicing'] is True
+    assert 'qb_manual_invoicing' not in enabled['harbor']
+    page = client.get('/customers')
+    assert b'Invoice in QuickBooks manually (temporary)' in page.data
+    assert b'Orders already marked stay marked' in page.data
+    assert _mark(client, 11, 'QB-1').status_code == 400
+    assert _mark(client, 8, 'QB-1042').status_code == 200
+    saved = client.put('/api/customers/open-windows', json={
+        'name': 'Open Windows Inc',
+        'qb_manual_invoicing': False,
+    })
+    assert saved.status_code == 200, saved.get_json()
+    assert load_customers()['open-windows']['qb_manual_invoicing'] is False
+    kept = client.get('/api/orders/8').get_json()
+    assert kept['invoice_state'] == 'invoiced'
+    assert kept['qb_manual'] is True
+    assert kept['qb_numbers'] == ['QB-1042']
+    assert kept['can_mark_qb'] is False
+    _order(order_id=12, project='Next Open Windows job', status='sent')
+    assert _mark(client, 12, 'QB-2').status_code == 400
+    assert client.get('/api/orders/quickbooks-pending').get_json() == []
+    from app import _enable_open_windows_manual_invoicing
+    _enable_open_windows_manual_invoicing()
+    assert load_customers()['open-windows']['qb_manual_invoicing'] is False
 
 
 def test_a_marked_order_is_not_counted_twice_in_open_receivables(client):
