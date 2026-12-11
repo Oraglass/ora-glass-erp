@@ -56,6 +56,27 @@ a{color:#C41E3A}
 <div><span class="note">Days there</span><strong id="rack-days">{{ rack.days if rack.days is not none else '—' }}</strong></div>
 </div>
 <p class="note" id="rack-last-scan">{% if rack.last_scan_label %}Last scanned {{ rack.last_scan_label }} by {{ rack.last_scan_by }}{% if rack.last_scan_role %} ({{ rack.last_scan_role }}){% endif %}{% if rack.last_scan_method %}, {{ rack.last_scan_method }}{% endif %}.{% else %}Not scanned yet.{% endif %}</p>
+{% if (rack.receipt_pcs is defined and rack.receipt_pcs is not none) or (rack.receipt_sqft is defined and rack.receipt_sqft is not none) or (rack.receipt_weight is defined and rack.receipt_weight is not none) %}
+<p class="note" id="rack-receipt">Receipt {% if rack.receipt_pcs is defined and rack.receipt_pcs is not none %}{{ rack.receipt_pcs }} pcs{% endif %}{% if rack.receipt_sqft is defined and rack.receipt_sqft is not none %} · {{ rack.receipt_sqft }} sq ft{% endif %}{% if rack.receipt_weight is defined and rack.receipt_weight is not none %} · {{ rack.receipt_weight }} lb{% endif %}. This count includes legacy glass.</p>
+{% endif %}
+{% if rack.legacy_lines %}
+<h3 id="rack-legacy">Legacy / not in ERP</h3>
+<p class="note">These pieces are on the rack. They are not on an ERP order, and they are not invoiced.</p>
+<table id="rack-legacy-lines">
+<thead><tr><th>Row</th><th>Floor</th><th>Build</th><th>Size mm</th><th>Pcs</th></tr></thead>
+<tbody>
+{% for line in rack.legacy_lines %}
+<tr>
+<td>{{ line.serial }}</td>
+<td>{{ line.floor }}</td>
+<td>{{ line.description }}</td>
+<td>{% if line.width_mm %}{{ line.width_mm }} x {{ line.height_mm }}{% endif %}</td>
+<td>{{ line.qty }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endif %}
 </div>
 <div class="card">
 <h3>Timeline</h3>

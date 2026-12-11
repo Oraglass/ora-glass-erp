@@ -225,11 +225,13 @@ details.section > summary h3{display:inline}
 <details class="pack-card" open>
 <summary>Packing lists</summary>
 <form id="packing-upload">
-<p class="note">Upload production packing lists (PDF, Excel, or CSV). Pieces are matched by production serial number and quantity. A different IGU spec does not block the upload. Uploading the same packing list or rack again replaces that rack.</p>
+<p class="note">Upload production packing lists (PDF, Excel, or CSV). Each line is matched to this customer's orders by the IGU build, the size in millimetres, and the floor. A line with no matching order stays on the rack as Legacy / not in ERP and is not invoiced. A line that matches two orders is held for review. Uploading the same packing list or rack again replaces that rack.</p>
 <div class="pack-upload-row">
 <input id="packing-files" type="file" multiple accept=".pdf,.csv,.xlsx,.xlsm,application/pdf,text/csv" aria-label="Packing list files">
 <button class="btn" type="submit">Upload packing lists</button>
+{% if is_admin %}<button type="button" class="btn secondary" id="recompute-packing">Re-match saved packing lists</button>{% endif %}
 </div>
+<p class="note" id="recompute-result" hidden></p>
 <div id="packing-review"></div>
 <div id="packing-projects"></div>
 </form>
@@ -361,7 +363,7 @@ function badge(order) {
   let html = badgeLink(order, 'status', status, order.status_label || status, 'status-badge-' + order.id, status);
   if (order.remake) html += ' ' + badgeLink(order, 'remake', 'remake', 'Remake', 'remake-badge-' + order.id);
   if (order.legacy) html += ' ' + badgeLink(order, 'legacy', 'legacy', 'Legacy', 'legacy-badge-' + order.id);
-  if (order.pack_status_label) html += ' ' + badgeLink(order, 'pack', order.pack_status || 'partial', order.pack_status_label, 'pack-badge-' + order.id);
+  if (order.pack_status_label) html += ' ' + badgeLink(order, 'pack', order.pack_status || 'partial', packBadgeLabel(order, false), 'pack-badge-' + order.id);
   const shipLabel = (order.shipping || {}).label || '';
   if (shipLabel && shipLabel !== 'Not shipped') {
     html += ' ' + badgeLink(order, 'ship', shipLabel === 'Shipped' ? 'delivered' : 'partial', shipLabel, 'ship-badge-' + order.id);
@@ -447,6 +449,15 @@ function shortPackLabel(label) {
   if (text === 'Partially packed') return 'Partial';
   return text;
 }
+function packBadgeLabel(order, short) {
+  const totals = order.packing_totals || {};
+  const ordered = Number(totals.ordered || 0);
+  const packed = Number(totals.packed || 0);
+  const name = short ? shortPackLabel(order.pack_status_label) : (order.pack_status_label || '');
+  if (!name) return '';
+  if (!ordered) return name;
+  return name + ' ' + packed + '/' + ordered;
+}
 function shortInvoiceState(order) {
   const state = order.invoice_state || 'not_invoiced';
   const full = order.invoice_state_label || 'Not invoiced';
@@ -458,7 +469,7 @@ function listStatus(order) {
   let html = badgeLink(order, 'status', status.status, status.text, 'status-badge-' + order.id, status.status, status.full);
   if (order.remake) html += badgeLink(order, 'remake', 'remake', 'Remake', 'remake-badge-' + order.id, '', 'Remake');
   if (order.legacy) html += badgeLink(order, 'legacy', 'legacy', 'Legacy', 'legacy-badge-' + order.id, '', 'Legacy');
-  if (order.pack_status_label) html += badgeLink(order, 'pack', order.pack_status || 'partial', shortPackLabel(order.pack_status_label), 'pack-badge-' + order.id, '', order.pack_status_label);
+  if (order.pack_status_label) html += badgeLink(order, 'pack', order.pack_status || 'partial', packBadgeLabel(order, true), 'pack-badge-' + order.id, '', (order.pack_status_label || '') + ' ' + ((order.packing_totals || {}).packed || 0) + '/' + ((order.packing_totals || {}).ordered || 0));
   const shipLabel = (order.shipping || {}).label || '';
   if (shipLabel && shipLabel !== 'Not shipped') {
     const shortShip = shipLabel === 'Partially shipped' ? 'Partial ship' : shipLabel;
@@ -886,8 +897,25 @@ function packingBlock(order) {
     const lines = (list.lines || []).map(line => '<tr><td>' + esc(line.serial) + '</td><td>' + rackMarkup(line.rack, line.rack_known) + '</td><td>' + esc(line.floor || '') + '</td><td>' + esc(line.product || '') + '</td><td class="size">' + displaySize(line.size || '') + '</td><td class="num">' + esc(line.qty) + '</td></tr>').join('');
     const file = list.filename ? ' · <a href="/api/orders/' + encodeURIComponent(order.id) + '/packing-lists/' + encodeURIComponent(list.id) + '/file">' + esc(list.filename) + '</a>' : '';
     const unmatched = STAFF && (list.unmatched || []).length
-      ? '<p class="error">Not matched: ' + (list.unmatched || []).map(row => esc(row.reason || row.serial)).join('; ') + '</p>'
+      ? '<p class="error">Needs review: ' + (list.unmatched || []).map(row => esc(row.reason || row.serial)).join('; ') + '</p>'
       : '';
+    const receipt = (list.total_pcs != null || list.total_sqft != null || list.weight != null)
+      ? '<p class="note">Receipt ' + (list.total_pcs != null ? esc(list.total_pcs) + ' pcs' : '') + (list.total_sqft != null ? ' · ' + esc(list.total_sqft) + ' sq ft' : '') + (list.weight != null ? ' · ' + esc(list.weight) + ' lb' : '') + '. This count includes legacy glass.</p>'
+      : '';
+    const assignChoices = (order.assign_orders || []).map(row => '<option value="' + esc(row.id) + '">' + esc(row.id) + ' ' + esc(row.project || row.company || '') + '</option>').join('');
+    const extraTable = (kind, title, rows) => {
+      if (!rows.length) return '';
+      const body = rows.map((line, index) => {
+        const size = (line.width_mm && line.height_mm) ? esc(line.width_mm) + ' x ' + esc(line.height_mm) : '';
+        const picker = STAFF && IS_ADMIN && assignChoices
+          ? '<div class="filters"><select data-assign-order="' + esc(list.id) + '" data-assign-kind="' + kind + '" data-assign-index="' + index + '" aria-label="Order for line ' + esc(line.serial) + '"><option value="">Assign to an order</option>' + assignChoices + '</select><input data-assign-serial="' + esc(list.id) + '" data-assign-kind="' + kind + '" data-assign-index="' + index + '" inputmode="numeric" aria-label="Serial for line ' + esc(line.serial) + '" placeholder="Serial" style="width:5em"><button type="button" class="btn small" data-assign-line="' + esc(list.id) + '" data-assign-kind="' + kind + '" data-assign-index="' + index + '">Assign</button></div>'
+          : '';
+        return '<tr><td>' + esc(line.label || 'Needs review') + '</td><td>' + esc(line.serial) + '</td><td>' + esc(line.floor || '') + '</td><td>' + esc(line.description || line.reason || '') + '</td><td class="size">' + size + '</td><td class="num">' + esc(line.qty) + '</td><td>' + picker + '</td></tr>';
+      }).join('');
+      return '<h4 style="margin:14px 0 4px">' + title + '</h4><table><thead><tr><th></th><th>Row</th><th>Floor</th><th>Build</th><th>Size mm</th><th class="num">Pcs</th><th></th></tr></thead><tbody>' + body + '</tbody></table>';
+    };
+    const legacyTable = extraTable('legacy', 'Legacy / not in ERP', list.legacy_lines || []);
+    const reviewTable = extraTable('ambiguous', 'Needs review', list.ambiguous_lines || []);
     const moveChoices = (order.reassign_orders || []).map(row => '<option value="' + esc(row.id) + '">' + esc(row.id) + ' ' + esc(row.project || '') + '</option>').join('');
     const move = order.legacy && STAFF && moveChoices
       ? '<div class="filters"><select data-move-list="' + esc(list.id) + '" aria-label="ERP order for ' + esc(list.number || list.id) + '"><option value="">Move to an ERP order</option>' + moveChoices + '</select><button type="button" class="btn small" data-move-packing="' + esc(list.id) + '">Move to this order</button></div>'
@@ -895,9 +923,12 @@ function packingBlock(order) {
     const remove = STAFF ? ' <button type="button" class="btn small secondary" data-remove-packing="' + esc(list.id) + '">Remove / reassign</button>' : '';
     return '<h4 style="margin:14px 0 4px">Packing list ' + esc(list.number || list.id) + ' · ' + listRackMarks(list) + remove + '</h4>'
       + '<p class="note">' + esc(list.date || '') + file + '</p>'
+      + receipt
       + unmatched
       + move
-      + '<table><thead><tr><th>Serial</th><th>Rack</th><th>Floor</th><th>Product</th><th>Size</th><th class="num">Pcs packed</th></tr></thead><tbody>' + (lines || '<tr><td colspan="6">No matched pieces</td></tr>') + '</tbody></table>';
+      + '<table><thead><tr><th>Serial</th><th>Rack</th><th>Floor</th><th>Product</th><th>Size</th><th class="num">Pcs packed</th></tr></thead><tbody>' + (lines || '<tr><td colspan="6">No matched pieces</td></tr>') + '</tbody></table>'
+      + legacyTable
+      + reviewTable;
   }).join('');
   const history = STAFF ? (order.packing_history || []).map(list => '<li>Replaced ' + esc(list.number || list.rack || list.filename) + ' · ' + esc(list.uploaded_at || '') + ' · ' + esc(list.uploaded_by || '') + '</li>').join('') : '';
   const historyBlock = history ? '<div class="log"><h4 style="color:#333">Previous packing lists</h4><ul>' + history + '</ul></div>' : '';
@@ -1142,6 +1173,26 @@ function renderDetail(order) {
   if (voidCancel && voidBox) voidCancel.addEventListener('click', () => { voidBox.hidden = true; });
   const voidConfirm = document.getElementById('void-confirm');
   if (voidConfirm) voidConfirm.addEventListener('click', () => postDecision('/void', {reason: (document.getElementById('void-reason') || {}).value || ''}, ''));
+  document.querySelectorAll('[data-assign-line]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const listId = button.getAttribute('data-assign-line');
+      const kind = button.getAttribute('data-assign-kind');
+      const index = button.getAttribute('data-assign-index');
+      const select = document.querySelector('[data-assign-order="' + listId + '"][data-assign-kind="' + kind + '"][data-assign-index="' + index + '"]');
+      const serialInput = document.querySelector('[data-assign-serial="' + listId + '"][data-assign-kind="' + kind + '"][data-assign-index="' + index + '"]');
+      const target = select && select.value;
+      const serial = serialInput && serialInput.value;
+      if (!target || !serial) { alert('Choose the order and type the serial.'); return; }
+      const res = await fetch('/api/orders/' + encodeURIComponent(order.id) + '/packing-lists/' + encodeURIComponent(listId) + '/assign-line', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({kind: kind, index: Number(index), order_id: Number(target), serial: Number(serial)})
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(payload.error || 'Could not assign that line'); return; }
+      renderDetail(payload);
+      load();
+    });
+  });
   document.querySelectorAll('[data-remove-packing]').forEach(button => {
     button.addEventListener('click', async () => {
       if (!window.confirm('Remove this packing list from the order and recalculate what is packed?')) return;
@@ -1645,10 +1696,39 @@ async function loadCustomers() {
   }).join('');
   if (rows.some(row => row.id === current)) select.value = current;
 }
+function packingDiff(preview) {
+  const diff = (preview || {}).differences || {};
+  const bits = [];
+  if (diff.job) bits.push('<li>Job: ' + esc(diff.job.old || '') + ' → ' + esc(diff.job.new || '') + '</li>');
+  if (diff.rack) bits.push('<li>Rack: ' + esc(diff.rack.old || '') + ' → ' + esc(diff.rack.new || '') + '</li>');
+  (diff.added || []).forEach(row => bits.push('<li>Added row ' + esc(row.serial) + ' · qty ' + esc(row.qty) + (row.floor ? ' · ' + esc(row.floor) : '') + '</li>'));
+  (diff.removed || []).forEach(row => bits.push('<li>Removed row ' + esc(row.serial) + ' · qty ' + esc(row.qty) + '</li>'));
+  (diff.changed || []).forEach(row => {
+    const fields = (row.fields || []).filter(name => name !== 'qty');
+    const qty = (row.old || {}).qty === (row.new || {}).qty ? '' : ' · qty ' + esc((row.old || {}).qty) + ' → ' + esc((row.new || {}).qty);
+    bits.push('<li>Changed row ' + esc(row.serial) + (fields.length ? ' · ' + esc(fields.join(', ')) : '') + qty + '</li>');
+  });
+  (preview.effect || []).forEach(row => {
+    const status = row.status_before === row.status_after ? row.status_before : (row.status_before + ' → ' + row.status_after);
+    bits.push('<li>' + esc(row.company) + ' / ' + esc(row.project) + ' · packed ' + esc(row.packed_before) + '/' + esc(row.ordered) + ' → ' + esc(row.packed_after) + '/' + esc(row.ordered) + ' · ' + esc(status) + '</li>');
+  });
+  return bits.length ? '<ul>' + bits.join('') + '</ul>' : '';
+}
 function renderPackingReview(payload) {
   const box = document.getElementById('packing-review');
   if (!box) return;
-  const saved = (payload.saved || []).map(row => '<li>Saved on ' + esc(row.company) + ' / ' + esc(row.project) + ' · ' + esc(row.pack_status_label || 'Not packed') + ' · BO ' + esc((row.totals || {}).bo) + ((row.unmatched || []).length ? ' · Unmatched serials: ' + (row.unmatched || []).map(item => esc(item.serial == null ? 'none' : item.serial)).join(', ') : '') + '</li>').join('');
+  const results = (payload.results || []).map(row => {
+    if (row.kind === 'unchanged') return '<p class="note" id="packing-unchanged">' + esc(row.message) + '</p>';
+    if (row.kind === 'error') return '<p class="error" id="packing-error">' + esc(row.filename ? row.filename + ': ' : '') + esc(row.message || 'The packing list was not saved.') + '</p>';
+    if (row.kind !== 'changed') return '';
+    const warnings = ((row.preview || {}).warnings || []).map(item => '<p class="error">' + esc(item.message) + '</p>').join('');
+    return '<div class="pack-match" id="packing-change-' + esc(row.id) + '"><p><strong>' + esc(row.number || row.filename || 'Packing list') + ' is already uploaded, and this file is different.</strong></p>'
+      + packingDiff(row.preview)
+      + warnings
+      + '<div class="actions"><button type="button" class="btn small" data-replace="' + esc(row.id) + '" data-number="' + esc(row.number) + '">Replace with new version</button> '
+      + '<button type="button" class="btn small secondary" data-cancel-replace="' + esc(row.id) + '">Cancel</button></div></div>';
+  }).join('');
+  const saved = (payload.saved || []).map(row => '<li>Saved on ' + esc(row.company) + ' / ' + esc(row.project) + ' · ' + esc(row.pack_status_label || 'Not packed') + ' · BO ' + esc((row.totals || {}).bo) + (row.legacy_count ? ' · Legacy / not in ERP: ' + esc(row.legacy_count) : '') + (row.ambiguous_count ? ' · Needs review: ' + esc(row.ambiguous_count) : '') + ((row.unmatched || []).length ? ' · Needs review: ' + (row.unmatched || []).map(item => esc(item.serial == null ? 'none' : item.serial)).join(', ') : '') + '</li>').join('');
   const review = (payload.review || []).map(row => {
     const orders = row.customer_locked ? (row.choices || []) : (row.orders || []);
     const choices = '<option value="">Choose an order</option><option value="legacy">Not an ERP order (made before the ERP)</option>' + orders.map(order => '<option value="' + esc(order.id) + '" data-customer="' + esc(order.customer_id) + '"' + (row.customer_locked ? '' : ' hidden') + '>' + esc(order.id) + ' ' + esc(order.company) + ' / ' + esc(order.project) + '</option>').join('');
@@ -1660,7 +1740,7 @@ function renderPackingReview(payload) {
       + '<select data-inbox="' + esc(row.id) + '" aria-label="Order for ' + esc(row.filename || 'packing list') + '">' + (choices || '<option value="">Choose an order</option>') + '</select>'
       + '<button type="button" class="btn small" data-assign="' + esc(row.id) + '">Save on this order</button></div></div>';
   }).join('');
-  box.innerHTML = (saved ? '<ul class="pack-list">' + saved + '</ul>' : '') + review;
+  box.innerHTML = results + (saved ? '<ul class="pack-list">' + saved + '</ul>' : '') + review;
 }
 async function loadPacking() {
   if (!STAFF) return;
@@ -1677,7 +1757,8 @@ async function loadPacking() {
     box.innerHTML = '<ul class="pack-list">' + groups.map(group => '<li><a href="/orders/' + esc(group.order_id) + '">' + esc(group.company) + ' / ' + esc(group.project) + '</a> · ' + esc(group.pack_status_label || 'Not packed') + ' · Ordered ' + esc((group.totals || {}).ordered || 0) + ' · Packed ' + esc((group.totals || {}).packed || 0) + ' · BO ' + esc((group.totals || {}).bo || 0) + '</li>').join('') + '</ul>';
   }
   if (!review) return;
-  if ((body.inbox || []).length) renderPackingReview({saved: [], review: body.inbox});
+  const pending = (body.pending || []).map(row => Object.assign({kind: 'changed'}, row));
+  if ((body.inbox || []).length || pending.length) renderPackingReview({saved: [], review: body.inbox, results: pending});
   else review.innerHTML = '';
 }
 async function load() {
@@ -1859,6 +1940,22 @@ if (listVoidConfirm) listVoidConfirm.addEventListener('click', async (event) => 
   parkListVoidPanel();
   load();
 });
+const recomputePacking = document.getElementById('recompute-packing');
+if (recomputePacking) {
+  recomputePacking.addEventListener('click', async () => {
+    const res = await fetch('/api/packing-lists/recompute', {method: 'POST'});
+    const payload = await res.json().catch(() => ({}));
+    const note = document.getElementById('recompute-result');
+    if (!res.ok) { alert(payload.error || 'The packing lists were not re-matched'); return; }
+    const issued = (payload.issued_invoices || []).map(row => (row.number || row.id) + ' (' + (row.reasons || []).join(' ') + ')').join('; ');
+    if (note) {
+      note.hidden = false;
+      note.textContent = 'Re-matched ' + ((payload.corrected || []).length) + ' packing list' + ((payload.corrected || []).length === 1 ? '' : 's') + '.'
+        + (issued ? ' Issued invoices left unchanged for review: ' + issued : ' No issued invoice included legacy glass.');
+    }
+    if (typeof load === 'function') load();
+  });
+}
 const packingForm = document.getElementById('packing-upload');
 if (packingForm) {
   packingForm.addEventListener('submit', async event => {
@@ -1869,8 +1966,11 @@ if (packingForm) {
     Array.from(input.files).forEach(file => body.append('files', file));
     const res = await fetch('/api/packing-lists', {method: 'POST', body});
     const payload = await res.json().catch(() => ({}));
-    if (!res.ok) { alert(payload.error || 'The packing lists were not saved'); return; }
     input.value = '';
+    if (!res.ok) {
+      renderPackingReview({results: [{kind: 'error', message: payload.error || 'The packing lists were not saved'}]});
+      return;
+    }
     await load();
     renderPackingReview(payload);
   });
@@ -1886,6 +1986,35 @@ if (packingForm) {
     select.value = '';
   });
   document.getElementById('packing-review').addEventListener('click', async event => {
+    const replace = event.target.closest('[data-replace]');
+    if (replace) {
+      const number = replace.getAttribute('data-number') || 'this packing list';
+      if (!window.confirm('Replace ' + number + ' with the new version? The previous version is removed, not added on top.')) return;
+      const res = await fetch('/api/packing-lists/replace', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({id: Number(replace.getAttribute('data-replace')), confirm: true})
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        renderPackingReview({results: [{kind: 'error', message: payload.error || 'The new version was not saved.'}]});
+        return;
+      }
+      await load();
+      const warnings = (payload.warnings || []).map(item => ({kind: 'error', message: item.message}));
+      renderPackingReview({results: [{kind: 'unchanged', message: payload.message}].concat(warnings), saved: payload.saved || []});
+      return;
+    }
+    const cancel = event.target.closest('[data-cancel-replace]');
+    if (cancel) {
+      const res = await fetch('/api/packing-lists/pending/' + encodeURIComponent(cancel.getAttribute('data-cancel-replace')), {method: 'DELETE'});
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        renderPackingReview({results: [{kind: 'error', message: payload.error || 'The replacement could not be cancelled.'}]});
+        return;
+      }
+      load();
+      return;
+    }
     const button = event.target.closest('[data-assign]');
     if (!button) return;
     const inboxId = button.getAttribute('data-assign');
