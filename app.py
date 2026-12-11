@@ -1524,6 +1524,11 @@ def bootstrap_once():
         _enable_open_windows_manual_invoicing()
     except Exception:
         logger.exception('Open Windows manual QuickBooks invoicing was not enabled')
+    try:
+        import qb_links
+        qb_links.recheck_all()
+    except Exception:
+        logger.exception('QuickBooks invoice link check failed')
     _state['bootstrapped'] = True
 
 
@@ -3368,6 +3373,7 @@ def orders():
         show_fx_rate=user.get('role') != 'customer',
         can_status=can_update_order_status(user),
         can_remake=_can_create_remake(user),
+        can_issue=can_issue_invoices(user),
         is_admin=user.get('role') == 'admin',
         glass_names=[item.get('name') for item in glass],
         spacer_names=[item.get('name') for item in spacers],
@@ -3459,6 +3465,7 @@ def order_detail(order_id):
         show_fx_rate=user.get('role') != 'customer',
         can_status=can_update_order_status(user),
         can_remake=_can_create_remake(user),
+        can_issue=can_issue_invoices(user),
         is_admin=user.get('role') == 'admin',
         glass_names=[item.get('name') for item in glass],
         spacer_names=[item.get('name') for item in spacers],
@@ -8212,6 +8219,10 @@ def _qb_order_view(order, user):
         and not marked and _customer_allows_manual_qb(order)
     )
     paid_link = marked and qb_links.any_paid(order.get('id'))
+    line_amounts = [
+        row.get('amount') for row in (payment.get('invoices') or []) if row.get('amount') is not None
+    ]
+    conflicts = order.get('qb_conflicts') if isinstance(order.get('qb_conflicts'), list) else []
     return {
         'qb_manual': marked,
         'qb_marked_by': manual.get('by') or '',
@@ -8219,6 +8230,8 @@ def _qb_order_view(order, user):
         'qb_marked_at_label': format_pacific(manual.get('at')) if marked else '',
         'qb_numbers': qb_links.typed_numbers(order) if marked else [],
         'qb_invoices': payment.get('invoices') or [],
+        'qb_line_amount': round(sum(float(value) for value in line_amounts), 2) if line_amounts else None,
+        'qb_conflicts': conflicts if staff else [],
         'qb_pending': marked and payment.get('pending'),
         'qb_paid': bool(payment.get('paid')),
         'qb_balance': payment.get('balance'),
@@ -12423,6 +12436,20 @@ def _link_synced_invoices_for_customer(customer_id):
         if invoice.get('customer_id') != customer_id:
             continue
         qb_links.attach_synced_invoice(invoice)
+
+
+@app.route('/api/orders/quickbooks-links/recheck', methods=['POST'])
+@module_required('orders')
+def recheck_quickbooks_links():
+    """Match stored QuickBooks invoices to orders. Does not call QuickBooks."""
+    user = current_user()
+    if not can_issue_invoices(user):
+        return json_error('You do not have permission to check QuickBooks links.', 403)
+    data = json_body() or {}
+    if not data.get('confirm'):
+        return json_error('Confirm before checking QuickBooks links.', 400)
+    import qb_links
+    return jsonify(qb_links.recheck_all())
 
 
 @app.route('/api/orders/quickbooks-pending', methods=['GET'])

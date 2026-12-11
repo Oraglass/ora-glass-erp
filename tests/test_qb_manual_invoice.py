@@ -237,6 +237,221 @@ def test_manual_quickbooks_invoicing_is_only_for_open_windows_until_turned_off(c
     assert load_customers()['open-windows']['qb_manual_invoicing'] is False
 
 
+INV_0057_LINES = [
+    ('AF17.0359.VLD.vlad.Triple G, D261018002,D261124008, HTS 7008.00.00.00 / Origin: USA', 12115.48),
+    ('AF30.0019.STV.0.Derek, D261203002, HTS 7008.00.00.00 / Origin: USA', 518.75),
+    ('AF16.0215.ALX.Alex.Jacken, D261007003, HTS 7008.00.00.00 / Origin: USA', 0.00),
+    ('17.0252.VLD.serge.Sartori, D261029007, HTS 7008.00.00.00 / Origin: USA', 399.15),
+    ('DHARAMBIR SINGH VF17.0319.VLD, D261118001, HTS 7008.00.00.00 / Origin: USA', 188.60),
+    ('PETER DZIEKIWICZ VF17.0336.VLD, D261124002, HTS 7008.00.00.00 / Origin: USA', 111.79),
+    ('AF16.0202.ALX.0.Haley Macdougall, D261116001, HTS 7008.00.00.00 / Origin: USA', 265.16),
+    ('6759.steven.1163658 BC. Ltd, D261101001, HTS 7008.00.00.00 / Origin: USA', 192.68),
+    ('AF17.0394.VLD.vlad.Chris Mills, XF260911002, HTS 7008.00.00.00 / Origin: USA', 3241.79),
+    ('IGU SAMPELS (no packing list)', 500.00),
+]
+
+
+def _inv_0057_qbo_row():
+    lines = [
+        {
+            'Amount': amount,
+            'Description': description,
+            'DetailType': 'SalesItemLineDetail',
+            'SalesItemLineDetail': {
+                'Qty': 1,
+                'UnitPrice': amount,
+                'ItemRef': {'name': 'Insulated Glass Units - USA Origin'},
+            },
+        }
+        for description, amount in INV_0057_LINES
+    ]
+    lines.append({'Amount': 17533.40, 'DetailType': 'SubTotalLineDetail'})
+    return {
+        'Id': '57',
+        'DocNumber': 'INV-0057',
+        'TxnDate': '2026-12-11',
+        'DueDate': '2027-01-10',
+        'TotalAmt': 17533.40,
+        'Balance': 17533.40,
+        'CustomerRef': {'value': '2', 'name': 'Open Windows Inc'},
+        'CustomerMemo': {'value': '5016, 6013, 6017, 1054, 5001'},
+        'CurrencyRef': {'value': 'USD'},
+        'SalesTermRef': {'name': 'Net 30'},
+        'Line': lines,
+    }
+
+
+def _job(order_id, project, customer_id='open-windows', packing=None, issuer='us', currency='usd'):
+    company = 'Open Windows Inc' if customer_id == 'open-windows' else 'Harbor Glass'
+    _order(order_id=order_id, project=project, customer_id=customer_id, status='made')
+    orders = load_orders()
+    row = next(item for item in orders if item.get('id') == order_id)
+    row['company'] = company
+    row['issuer'] = issuer
+    row['currency'] = currency
+    row['packing_lists'] = [
+        {'id': index + 1, 'number': number, 'current': True, 'lines': []}
+        for index, number in enumerate(packing or [])
+    ]
+    save_orders(orders)
+
+
+def test_inv_0057_links_erp_jobs_and_leaves_legacy_lines(client, monkeypatch):
+    import qb_links
+    from storage import load_customers, save_customers
+    pushed = []
+    monkeypatch.setattr(quickbooks, 'push_document_id', lambda *_args, **_kwargs: pushed.append('push'))
+    monkeypatch.setattr(quickbooks, 'push_document', lambda *_args, **_kwargs: pushed.append('push'))
+    row = _inv_0057_qbo_row()
+    parsed, _tax = quickbooks._qbo_sales_lines(row)
+    assert len(parsed) == 10
+    assert parsed[0]['description'].startswith('AF17.0359.VLD.vlad.Triple G')
+    assert parsed[1]['total'] == 518.75
+    assert parsed[-1]['description'] == 'IGU SAMPELS (no packing list)'
+    assert quickbooks._customer_memo(row) == '5016, 6013, 6017, 1054, 5001'
+    assert round(sum(item['total'] for item in parsed), 2) == 17533.40
+    _users(client)
+    customers = load_customers()
+    customers['open-windows']['name'] = 'Open Windows Inc'
+    customers['open-windows']['qb_manual_invoicing'] = True
+    customers['harbor'] = {
+        'id': 'harbor', 'name': 'Harbor Glass', 'tier': 'T2', 'status': 'active',
+        'payment_terms': 'Net 30', 'credit_currency': 'usd',
+    }
+    save_customers(customers)
+    _job(21, 'AF17.0359.VLD.vlad.Triple G', packing=['D261018002', 'D261124008'])
+    _job(22, 'af30 0019 stv 0 derek', packing=['D261203002'])
+    _job(23, 'Shop samples job', packing=['XF260911002'])
+    _job(24, 'AF16.0215.ALX.Alex.Jacken', packing=['D261007003'])
+    _job(25, 'AF16.0202.ALX.0.Haley Macdougall', customer_id='harbor')
+    _job(26, 'Hold rack 1054')
+    _job(28, 'AF17.0359.VLD.vlad.Triple G', issuer='ca', currency='cad')
+    _job(29, 'Insulated Glass Units - USA Origin')
+    append_invoice({
+        'doc_type': 'invoice', 'kind': 'customer', 'source': 'manual', 'order_id': 24,
+        'customer_id': 'open-windows', 'company': 'Open Windows Inc',
+        'project': 'AF16.0215.ALX.Alex.Jacken', 'issuer': 'us', 'currency': 'usd',
+        'number': 'ERP-24',
+        'items': [{'description': 'Glass', 'qty': 1, 'total': 10}],
+        'lines': [{'description': 'Glass', 'qty': 1, 'total': 10}],
+        'total': 10, 'balance': 10, 'voided': False, 'invoice_date': '2026-12-01',
+    })
+    stored = append_invoice({
+        'doc_type': 'invoice', 'kind': 'customer', 'source': 'quickbooks', 'qbo_origin': True,
+        'imported': True, 'issuer': 'us', 'customer_id': 'open-windows', 'company': 'Open Windows Inc',
+        'number': 'INV-0057', 'qbo_doc_number': 'INV-0057', 'qbo_id': '57', 'qbo_sync': 'synced',
+        'currency': 'usd', 'project': '', 'customer_memo': quickbooks._customer_memo(row),
+        'lines': parsed, 'items': parsed, 'total': 17533.40, 'balance': 17533.40,
+        'voided': False, 'invoice_date': '2026-12-11', 'due_date': '2027-01-10',
+        'payment_terms': 'Net 30',
+    })
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    assert pushed == []
+    triple = client.get('/api/orders/21').get_json()
+    derek = client.get('/api/orders/22').get_json()
+    chris = client.get('/api/orders/23').get_json()
+    assert triple['invoice_state'] == 'invoiced'
+    assert triple['qb_marked_by'] == 'QuickBooks sync'
+    assert triple['qb_numbers'] == ['INV-0057']
+    assert triple['qb_line_amount'] == 12115.48
+    assert triple['qb_invoices'][0]['number'] == 'INV-0057'
+    assert triple['qb_invoices'][0]['amount'] == 12115.48
+    assert triple['qb_pending'] is False
+    assert derek['qb_line_amount'] == 518.75
+    assert derek['invoice_state'] == 'invoiced'
+    assert chris['qb_line_amount'] == 3241.79
+    assert {triple['qb_invoices'][0]['id'], derek['qb_invoices'][0]['id'], chris['qb_invoices'][0]['id']} == {stored['id']}
+    jacken = client.get('/api/orders/24').get_json()
+    assert jacken['qb_manual'] is False
+    assert jacken['qb_invoices'] == []
+    assert jacken['qb_conflicts'][0]['number'] == 'INV-0057'
+    assert 'double invoice' in jacken['qb_conflicts'][0]['reason'].lower()
+    for order_id in (25, 26, 28, 29):
+        untouched = client.get('/api/orders/' + str(order_id)).get_json()
+        assert untouched['qb_manual'] is False
+        assert untouched['qb_invoices'] == []
+    listed = client.get('/api/invoices?customer_id=open-windows&issuer=us').get_json()
+    label = next(item for item in listed if item['number'] == 'INV-0057')['linked_label']
+    assert 'AF17.0359.VLD.vlad.Triple G' in label
+    assert 'af30 0019 stv 0 derek' in label
+    assert 'Shop samples job' in label
+    page = client.get('/orders')
+    assert b'Re-check QB links' in page.data
+    again = client.post('/api/orders/quickbooks-links/recheck', json={'confirm': True})
+    assert again.status_code == 200, again.get_json()
+    assert again.get_json()['linked'] == []
+    assert again.get_json()['conflicts'][0]['order_id'] == 24
+    assert len(client.get('/api/orders/24').get_json()['qb_conflicts']) == 1
+    assert pushed == []
+    turned_off = client.put('/api/customers/open-windows', json={
+        'name': 'Open Windows Inc', 'qb_manual_invoicing': False,
+    })
+    assert turned_off.status_code == 200, turned_off.get_json()
+    _job(27, 'AF16.0202.ALX.0.Haley Macdougall', packing=['D261116001'])
+    skipped = client.post('/api/orders/quickbooks-links/recheck', json={'confirm': True})
+    assert skipped.status_code == 200, skipped.get_json()
+    assert all(row.get('order_id') != 27 for row in skipped.get_json()['linked'])
+    haley = client.get('/api/orders/27').get_json()
+    assert haley['qb_manual'] is False
+    still = client.get('/api/orders/22').get_json()
+    assert still['invoice_state'] == 'invoiced'
+    assert still['qb_invoices'][0]['number'] == 'INV-0057'
+    assert len(load_invoices()) == 2
+    client.post('/logout')
+    assert login(client, 'buyer@open.example').status_code == 302
+    assert client.post('/api/orders/quickbooks-links/recheck', json={'confirm': True}).status_code == 403
+
+
+def test_a_quickbooks_sync_links_a_matching_line_without_writing_back(client, monkeypatch):
+    from storage import load_customers, save_customers
+    from tests.test_qbo_ingest import _post_webhook
+    from tests.test_quickbooks import FakeQBO, _configure, _connect
+    _configure(monkeypatch)
+    _users(client)
+    customers = load_customers()
+    customers['open-windows']['qb_manual_invoicing'] = True
+    save_customers(customers)
+    _order(order_id=8, project='AF30.0019.STV.0.Derek')
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    fake = FakeQBO()
+    fake.invoices[0]['DocNumber'] = 'INV-0057'
+    fake.invoices[0]['TotalAmt'] = 518.75
+    fake.invoices[0]['Balance'] = 518.75
+    fake.invoices[0]['TxnDate'] = '2026-12-11'
+    fake.invoices[0]['DueDate'] = '2027-01-10'
+    fake.invoices[0]['CustomerMemo'] = {'value': '5016, 6013, 6017, 1054, 5001'}
+    fake.invoices[0]['Line'] = [{
+        'Amount': 518.75,
+        'Description': 'AF30.0019.STV.0.Derek, D261203002, HTS 7008.00.00.00 / Origin: USA',
+        'DetailType': 'SalesItemLineDetail',
+        'SalesItemLineDetail': {
+            'Qty': 1,
+            'UnitPrice': 518.75,
+            'ItemRef': {'name': 'Insulated Glass Units - USA Origin'},
+        },
+    }]
+    try:
+        _connect(client, fake)
+        quickbooks.upsert_link('customer', 'open-windows', '2', '0', 'qbo', realm_id='123456')
+        before = len(fake.calls)
+        created = _post_webhook(client, {'eventNotifications': [{
+            'realmId': '123456',
+            'dataChangeEvent': {'entities': [{'name': 'Invoice', 'id': '90', 'operation': 'Create'}]},
+        }]})
+        assert created.status_code == 200, created.get_json()
+        fresh = fake.calls[before:]
+        assert all(method != 'POST' for method, _url, _body in fresh)
+        view = client.get('/api/orders/8').get_json()
+        assert view['invoice_state'] == 'invoiced'
+        assert view['qb_invoices'][0]['number'] == 'INV-0057'
+        assert view['qb_line_amount'] == 518.75
+        stored = next(row for row in load_invoices() if row.get('number') == 'INV-0057')
+        assert stored['customer_memo'] == '5016, 6013, 6017, 1054, 5001'
+        assert stored['lines'][0]['description'].startswith('AF30.0019.STV.0.Derek')
+    finally:
+        quickbooks.TRANSPORT = None
+
+
 def test_a_marked_order_is_not_counted_twice_in_open_receivables(client):
     _users(client)
     _order(status='sent')

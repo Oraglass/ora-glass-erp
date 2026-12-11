@@ -1344,10 +1344,15 @@ def _import_one_open_invoice(row, customer_id):
     existing = _imported_invoice_for(row, customer_id)
     balance = money(row.get('Balance') if row.get('Balance') is not None else row.get('TotalAmt'))
     if existing:
+        items, _tax = _qbo_sales_lines(row)
+        if items:
+            existing['lines'] = items
+            existing['items'] = items
+        memo = _customer_memo(row)
+        if memo:
+            existing['customer_memo'] = memo
         _apply_qbo_balance(existing, row)
-        import qb_links
-        fresh = next((item for item in load_invoices() if item.get('id') == existing.get('id')), existing)
-        qb_links.attach_synced_invoice(fresh)
+        _attach_qb_links(existing)
         return 'refreshed'
     if balance <= 0.009:
         return 'ignored'
@@ -1402,11 +1407,7 @@ def _store_open_invoice(row, customer_id):
     currency = str((row.get('CurrencyRef') or {}).get('value') or 'USD').lower()
     if currency not in {'usd', 'cad'}:
         currency = 'usd'
-    description = 'Imported from QuickBooks'
-    for line in row.get('Line') or []:
-        if line.get('Description'):
-            description = line['Description']
-            break
+    items, _tax = _qbo_sales_lines(row)
     opening = round(max(0.0, total - balance), 2)
     stored = append_invoice({
         'doc_type': 'invoice',
@@ -1425,8 +1426,9 @@ def _store_open_invoice(row, customer_id):
         'qbo_sync': 'synced',
         'qbo_realm_id': _active_realm(),
         'currency': currency,
-        'lines': [{'description': description, 'qty': 1, 'unit_price': total, 'total': total, 'name': description, 'pcs': 1, 'price_pc': total}],
-        'items': [{'description': description, 'qty': 1, 'unit_price': total, 'total': total, 'name': description, 'pcs': 1, 'price_pc': total}],
+        'customer_memo': _customer_memo(row),
+        'lines': items,
+        'items': items,
         'total': total,
         'subtotal': total,
         'balance': balance,
@@ -1451,8 +1453,7 @@ def _store_open_invoice(row, customer_id):
         'invoice', stored['id'], row.get('Id'), row.get('SyncToken'), 'qbo',
         realm_id=_active_realm(),
     )
-    import qb_links
-    qb_links.attach_synced_invoice(stored)
+    _attach_qb_links(stored)
     return 'created'
 
 
@@ -1756,6 +1757,20 @@ def _qbo_currency(row):
     return currency if currency in {'usd', 'cad'} else 'usd'
 
 
+def _customer_memo(row):
+    memo = (row or {}).get('CustomerMemo') or {}
+    if isinstance(memo, dict):
+        return str(memo.get('value') or '').strip()
+    return str(memo or '').strip()
+
+
+def _attach_qb_links(invoice):
+    """Match a stored QuickBooks invoice to orders. Does not call QuickBooks."""
+    import qb_links
+    fresh = next((item for item in load_invoices() if item.get('id') == (invoice or {}).get('id')), invoice)
+    qb_links.attach_synced_invoice(fresh)
+
+
 def _qbo_sales_lines(row):
     """Sales lines and tax from a QuickBooks invoice or credit memo. Subtotals are not lines."""
     items = []
@@ -1989,6 +2004,7 @@ def _ingest_invoice(row):
         'qbo_realm_id': realm,
         'qbo_sync': 'synced',
         'currency': _qbo_currency(row),
+        'customer_memo': _customer_memo(row),
         'lines': items,
         'items': items,
         'tax_total': tax,
@@ -2004,10 +2020,12 @@ def _ingest_invoice(row):
         existing.update(fields)
         _apply_qbo_balance(existing, row)
         upsert_link('invoice', existing['id'], qbo_id, row.get('SyncToken'), 'qbo', realm_id=realm)
+        _attach_qb_links(existing)
         return False
     stored = append_invoice({**fields, 'created_at': _now(), 'balance': money(row.get('Balance') if row.get('Balance') is not None else total), 'status': 'unpaid'})
     _apply_qbo_balance(stored, row)
     upsert_link('invoice', stored['id'], qbo_id, row.get('SyncToken'), 'qbo', realm_id=realm)
+    _attach_qb_links(stored)
     return True
 
 
