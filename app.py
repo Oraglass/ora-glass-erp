@@ -2879,8 +2879,7 @@ def rack_detail(rack_number):
     if user.get('role') in {'driver', 'customer', 'shop'} or not user_has_module(user, 'racks'):
         return forbidden()
     import racks as rack_book
-    rack_book.backfill_from_orders(load_orders(), user)
-    rack_book.backfill_driver_scans()
+    _refresh_racks(user)
     number = str(rack_number or '').strip()
     row = rack_book.load_rows().get(number)
     if not isinstance(row, dict):
@@ -2911,8 +2910,7 @@ def rack_list():
     if not _rack_user_ok(user):
         return json_error('Access denied', 403)
     import racks as rack_book
-    rack_book.backfill_from_orders(load_orders(), user)
-    rack_book.backfill_driver_scans()
+    _refresh_racks(user)
     rows = rack_book.visible_rows(
         rack_book.load_rows(), user,
         status=clean_text(request.args.get('status'), 40),
@@ -3264,18 +3262,43 @@ def rack_labels():
     return send_file(BytesIO(payload), mimetype='application/pdf', as_attachment=True, download_name='rack-labels.pdf')
 
 
+def _refresh_racks(user):
+    """List and detail rebuild rack state the same way before either page reads it."""
+    import racks as rack_book
+    orders = load_orders()
+    rack_book.backfill_driver_scans()
+    rack_book.backfill_from_orders(orders, user)
+    for order in orders:
+        if isinstance(order, dict) and str(order.get('status') or '').lower() == 'delivered':
+            rack_book.deliver_order(order, user)
+
+
 def _open_shipment_rows(user):
     rows = []
     for order in orders_visible_to(user, load_orders()):
-        has_packing = bool(order.get('packing_lists'))
-        if not has_packing and order_status(order) not in {'sent', 'made', 'delivered'} and not order.get('shipments'):
+        if not isinstance(order, dict):
             continue
-        progress = shipments.shipment_progress(order)
-        lines = shipments.open_order_lines(order)
-        if not lines:
+        try:
+            row = _one_open_shipment(order)
+        except Exception:
+            logger.exception('Skipped order %s on the open shipments list', order.get('id'))
             continue
-        ready = sum(int(line.get('ready_to_ship') or 0) for line in lines)
-        rows.append({
+        if row:
+            rows.append(row)
+    rows.sort(key=lambda row: row.get('id') or 0)
+    return rows
+
+
+def _one_open_shipment(order):
+    has_packing = bool(order.get('packing_lists'))
+    if not has_packing and order_status(order) not in {'sent', 'made', 'delivered'} and not order.get('shipments'):
+        return None
+    progress = shipments.shipment_progress(order)
+    lines = shipments.open_order_lines(order)
+    if not lines:
+        return None
+    ready = sum(int(line.get('ready_to_ship') or 0) for line in lines)
+    return {
             'id': order.get('id'),
             'company': order.get('company') or '',
             'project': order.get('project') or '',
@@ -3287,9 +3310,7 @@ def _open_shipment_rows(user):
             'ready_to_ship': ready,
             'currency': order.get('currency') or 'usd',
             'lines': lines,
-        })
-    rows.sort(key=lambda row: row.get('id') or 0)
-    return rows
+        }
 
 
 @app.route('/api/shipments/open', methods=['GET'])

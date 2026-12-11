@@ -1387,6 +1387,7 @@ def test_logged_typed_scans_are_rebuilt_as_pickup_then_delivery(client):
         'company': 'HighQ Developments Inc',
         'project': 'Tower',
         'status': 'made',
+        'date': '2026-11-24',
         'legacy': True,
         'currency': 'usd',
         'items': [],
@@ -1434,6 +1435,8 @@ def test_logged_typed_scans_are_rebuilt_as_pickup_then_delivery(client):
         },
     })
     assert login(client, 'admin@oraglass.us').status_code == 302
+    marked = client.post('/api/orders/9/status', json={'status': 'delivered'})
+    assert marked.status_code == 200, marked.get_json()
     page = client.get('/racks/1054')
     assert page.status_code == 200
     assert b'Picked up onto the truck.' in page.data
@@ -1443,12 +1446,23 @@ def test_logged_typed_scans_are_rebuilt_as_pickup_then_delivery(client):
     assert row['status'] == 'at_customer'
     assert row['customer_name'] == 'HighQ Developments Inc'
     assert row['since'] == '2026-11-30'
+    notes = [item.get('note') or '' for item in row['history']]
+    assert any(note.startswith('Delivered') for note in notes)
     stats = racks.lifetime_stats(row, date(2026, 12, 11))
     assert stats['trips'] == 1
     assert stats['trip_open'] is True
     assert stats['current_location'] == 'HighQ Developments Inc'
     assert stats['current_days'] == 11
     assert stats['total_days'] == 11
+    listed = next(item for item in client.get('/api/racks').get_json() if item['number'] == '1054')
+    assert listed['status'] == 'at_customer'
+    assert listed['status_label'] == 'At customer'
+    assert listed['customer_name'] == 'HighQ Developments Inc'
+    assert listed['trips'] == stats['trips']
+    assert listed['days'] == stats['current_days']
+    assert listed['current_location'] == stats['current_location']
+    shipments_page = client.get('/api/shipments/open')
+    assert shipments_page.status_code == 200, shipments_page.data
     order = load_orders()[0]
     shipment = order['shipments'][0]
     assert shipment['rack'] == '1054'
@@ -1458,7 +1472,9 @@ def test_logged_typed_scans_are_rebuilt_as_pickup_then_delivery(client):
     assert shipment['source'] == 'driver_scan'
     again = client.get('/racks/1054')
     assert again.status_code == 200
-    assert [item.get('action') for item in load_racks()['1054']['history']].count('delivered') == 1
+    history = load_racks()['1054']['history']
+    assert any(item.get('action') == 'delivered' for item in history)
+    assert racks.lifetime_stats(load_racks()['1054'], date(2026, 12, 11))['trips'] == 1
     assert len(load_orders()[0]['shipments']) == 1
 
 

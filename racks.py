@@ -618,7 +618,7 @@ def deliver_order(order, user, moment=None):
                 row = racks.get(number)
                 if not isinstance(row, dict) or row.get('order_id') != (order or {}).get('id'):
                     continue
-                if row.get('status') != PACKED:
+                if row.get('status') not in {PACKED, ON_TRUCK}:
                     continue
                 racks[number] = _apply_customer(
                     row, order, shipment, when, name or row.get('name') or '', user, moment,
@@ -1050,8 +1050,15 @@ def apply_logged_driver_scans(row):
         row['since'] = ''
     elif phase == 'customer' and row.get('customer_id'):
         row['status'] = AT_CUSTOMER
-        if not row.get('since'):
-            row['since'] = str(row.get('delivered_at') or '')[:10]
+        first_delivery = ''
+        for event in row.get('history') or []:
+            if isinstance(event, dict) and event.get('action') == 'delivered':
+                day = str(event.get('at') or '')[:10]
+                if day and (not first_delivery or day < first_delivery):
+                    first_delivery = day
+        if first_delivery:
+            row['since'] = first_delivery
+            row['delivered_at'] = row.get('delivered_at') or first_delivery
     return pending
 
 
@@ -1084,7 +1091,9 @@ def backfill_driver_scans():
                         if item.get('action') == 'picked_up' and item.get('location_after') == 'On the truck':
                             pickup_on = str(item.get('at') or '')[:10]
                         elif item.get('action') == 'delivered':
-                            delivered_on = str(item.get('at') or '')[:10]
+                            day = str(item.get('at') or '')[:10]
+                            if day and (not delivered_on or day < delivered_on):
+                                delivered_on = day
                     jobs.append({
                         'step': 'delivery' if row.get('status') == AT_CUSTOMER else 'pickup',
                         'order_id': row.get('order_id'),
@@ -1688,15 +1697,20 @@ def lifetime_stats(row, today=None):
         action = item.get('action')
         when = _event_date(item.get('at'))
         if action == 'delivered' and when:
-            if start:
-                stays.append((start, when, True))
-            start = when
+            # A later "mark delivered" on the same stay does not start a second trip.
+            if start is None:
+                start = when
+        elif action == 'picked_up' and item.get('location_after') == 'On the truck':
+            continue
         elif action in {'returned', 'picked_up'} and start and when:
             stays.append((start, when, True))
             start = None
     open_trip = (row or {}).get('status') == AT_CUSTOMER
     if open_trip:
-        current_start = _event_date((row or {}).get('since')) or start
+        since_day = _event_date((row or {}).get('since'))
+        current_start = start or since_day
+        if start and since_day:
+            current_start = min(start, since_day)
         if current_start:
             stays.append((current_start, today, False))
     measured = [( _stay_days(begin, end), closed) for begin, end, closed in stays]
