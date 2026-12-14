@@ -16,6 +16,9 @@ def test_record_payment_offers_the_selected_open_balance(client):
     assert 'if (!amountEdited) amount.value = show ? summary.total.toFixed(2) : \'\'' in html
     assert 'row.balance' in html
     assert 'id="pay-amount"' in html
+    assert html.count('>Save payment<') == 2
+    assert 'id="save-payment" disabled' in html
+    assert 'id="save-payment-bottom" disabled' in html
 
 
 def test_customer_portal_has_no_invoice_picker(client):
