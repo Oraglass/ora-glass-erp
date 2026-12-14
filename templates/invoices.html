@@ -46,7 +46,8 @@ h2,h3{color:#333}
 .modal[hidden]{display:none}
 .modal-card{background:#fff;border-radius:8px;padding:24px 20px 20px;max-width:920px;width:100%;position:relative}
 .modal-close{position:absolute;top:8px;right:8px;background:#fff;color:#333;border:1px solid #ccc;border-radius:4px;font-size:20px;line-height:1;cursor:pointer;padding:4px 10px}
-.fin-tabs a.active{color:#fff}
+.fin-tabs a.active{color:#333}
+.btn:disabled{opacity:.45;cursor:not-allowed}
 </style>
 </head>
 <body>
@@ -161,12 +162,13 @@ h2,h3{color:#333}
 </select>
 <input id="pay-reference" placeholder="Reference" aria-label="Reference">
 </div>
+<p class="note" id="allocation-preview"></p>
+<button class="btn" type="submit" id="save-payment" disabled>Save payment</button>
+<p class="error" id="payment-error" hidden role="alert"></p>
 <textarea id="pay-notes" rows="2" placeholder="Notes" style="width:100%"></textarea>
 <p class="note">Tick the open invoices this payment covers. The amount is applied in the order you tick them. An invoice that is only partly covered stays on the list with its remaining balance.</p>
 <div id="open-invoice-list"></div>
-<p class="note" id="allocation-preview"></p>
-<p class="error" id="payment-error" hidden role="alert"></p>
-<button class="btn" type="submit">Record payment</button>
+<button class="btn" type="submit" id="save-payment-bottom" disabled>Save payment</button>
 </form>
 {% else %}
 <p class="note">Payments and allocations are read-only on this account.</p>
@@ -561,6 +563,17 @@ function syncSelectedAmount() {
   if (!amountEdited) amount.value = show ? summary.total.toFixed(2) : '';
   return summary;
 }
+function paymentCanSave() {
+  const amount = parsePaymentAmount(document.getElementById('pay-amount') && document.getElementById('pay-amount').value);
+  return pickedIds.length > 0 && Number.isFinite(amount) && amount > 0;
+}
+function syncSaveButtons() {
+  const disabled = !paymentCanSave();
+  ['save-payment', 'save-payment-bottom'].forEach(id => {
+    const button = document.getElementById(id);
+    if (button) button.disabled = disabled;
+  });
+}
 function previewText(amount, invoices, ids, currency) {
   const chosen = ids.map(id => invoices.find(row => String(row.id) === String(id))).filter(Boolean);
   if (!chosen.length) return 'No invoices selected. The whole payment stays unallocated.';
@@ -588,6 +601,7 @@ function renderPickers() {
   if (openBox) openBox.innerHTML = pickerTable(openInvoices, pickedIds, 'record');
   syncSelectedAmount();
   if (preview && currency && amount) preview.textContent = previewText(amount.value, openInvoices, pickedIds, currency.value);
+  syncSaveButtons();
   const allocBox = document.getElementById('alloc-invoice-list');
   const allocPreview = document.getElementById('alloc-preview');
   const payment = selectedPayment();

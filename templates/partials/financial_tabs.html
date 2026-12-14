@@ -1,7 +1,7 @@
 <style>
-.fin-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
-.fin-tabs a{padding:8px 14px;border-radius:6px;background:#fff;color:#333;text-decoration:none;border:1px solid #ddd}
-.fin-tabs a.active{background:#C41E3A;color:#fff;border-color:#C41E3A}
+.fin-tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 16px;border-bottom:1px solid #ddd}
+.fin-tabs a{padding:8px 14px;margin-bottom:-1px;border-radius:6px 6px 0 0;background:transparent;color:#333;text-decoration:none;border:1px solid transparent}
+.fin-tabs a.active{background:#fff;color:#333;border:1px solid #ddd;border-bottom-color:#fff;box-shadow:inset 0 -2px 0 #9f1830;font-weight:600}
 </style>
 <nav class="fin-tabs" aria-label="Financial">
 {% if can_financial %}<a href="{{ url_for('financial') }}"{% if fin_tab == 'overview' %} class="active" aria-current="page"{% endif %}>Overview</a>{% endif %}

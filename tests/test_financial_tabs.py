@@ -39,8 +39,17 @@ def test_invoices_leave_the_top_nav_and_the_financial_tabs_split_the_work(client
     assert 'id="payment-screen" hidden' in text or 'id="payment-screen" hidden' in text.replace('  ', ' ')
     payments = client.get('/financial/payments')
     pay = payments.get_data(as_text=True)
-    assert 'Record payment' in pay
+    assert '>Record payment<' in pay
+    assert pay.count('>Save payment<') == 2
+    assert 'id="save-payment" disabled' in pay
+    assert 'id="save-payment-bottom" disabled' in pay
+    assert 'function syncSaveButtons' in pay
+    assert 'pickedIds.length > 0' in pay
+    assert 'background:#C41E3A' not in pay.split('aria-label="Financial"', 1)[0].split('.fin-tabs')[-1].split('</style>', 1)[0]
     assert 'id="payment-form"' in pay
+    assert pay.index('id="allocation-preview"') < pay.index('id="open-invoice-list"')
+    assert pay.index('id="save-payment"') < pay.index('id="open-invoice-list"')
+    assert pay.index('id="open-invoice-list"') < pay.index('id="save-payment-bottom"')
     assert 'Send unsynced payments to QuickBooks' in pay
     assert 'id="open-invoice-list"' in pay
     assert 'Order prepayment' in pay
