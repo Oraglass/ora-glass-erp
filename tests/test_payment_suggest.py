@@ -10,7 +10,7 @@ def test_record_payment_offers_the_selected_open_balance(client):
     assert page.status_code == 200
     html = page.get_data(as_text=True)
     assert 'id="selected-open-total"' in html
-    assert 'Use this amount' in html
+    assert 'Use this amount' not in html
     assert 'id="copy-selected-amount"' in html
     assert 'total open balance' in html
     assert 'if (!amountEdited) amount.value = show ? summary.total.toFixed(2) : \'\'' in html

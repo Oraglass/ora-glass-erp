@@ -150,7 +150,6 @@ h2,h3{color:#333}
 <input type="number" id="pay-amount" min="0.01" step="0.01" placeholder="Amount" required aria-label="Amount">
 <p class="note" id="selected-open" hidden>
   <span id="selected-open-total"></span>
-  <button type="button" class="btn secondary" id="use-selected-amount">Use this amount</button>
   <button type="button" class="btn secondary" id="copy-selected-amount">Copy</button>
 </p>
 <select id="pay-currency" aria-label="Currency"><option value="usd">USD</option><option value="cad">CAD</option></select>
@@ -957,17 +956,6 @@ if (payCurrency) payCurrency.addEventListener('change', () => {
 const payAmount = document.getElementById('pay-amount');
 if (payAmount) payAmount.addEventListener('input', () => {
   amountEdited = true;
-  renderPickers();
-});
-const useSelected = document.getElementById('use-selected-amount');
-if (useSelected) useSelected.addEventListener('click', () => {
-  const amount = document.getElementById('pay-amount');
-  const currency = document.getElementById('pay-currency');
-  if (!amount || !currency) return;
-  const summary = selectedSummary(openInvoices, pickedIds, currency.value);
-  if (!summary.chosen.length) return;
-  amountEdited = true;
-  amount.value = summary.total.toFixed(2);
   renderPickers();
 });
 const copySelected = document.getElementById('copy-selected-amount');
