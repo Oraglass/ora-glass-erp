@@ -362,7 +362,113 @@ def test_record_payment_shows_a_failure_and_asks_before_saving(client):
     assert login(client, 'admin@oraglass.us').status_code == 302
     page = client.get('/financial/payments').get_data(as_text=True)
     assert 'id="payment-error"' in page
+    assert 'novalidate' in page
     assert 'Are you sure you want to record this payment?' in page
+    assert 'Enter an amount greater than zero.' in page
+    assert 'function issuerCurrency' in page
     assert "selectedIssuer() || (currency.value === 'cad'" not in page
     assert "if (issuer) params.set('issuer', issuer)" in page
     assert 'issuer_label' in page
+
+
+def test_canadian_open_windows_usd_wire_pays_the_ticked_quickbooks_invoices(client):
+    """Open Windows is in Canada and also has CAD activity. The USD wire still lands on Ora Glass Inc."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    write_user('admin@oraglass.us', 'admin')
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    save_customers({
+        'open-windows': {
+            'id': 'open-windows',
+            'name': 'Open Windows Inc',
+            'country': 'Canada',
+            'accounts_version': 1,
+            'home_entity': 'ca',
+            'credit_currency': 'cad',
+            'credit_limit': 0,
+            'tier': 'T2',
+            'status': 'active',
+            'export_no_tax': True,
+            'accounts': {
+                'ca': {
+                    'entity': 'ca', 'label': 'Ora Glass (Canada) Inc', 'currency': 'cad',
+                    'gst': True, 'credit_limit': 0, 'credit_currency': 'cad', 'qbo_id': '',
+                },
+            },
+        },
+    })
+    save_invoices([
+        _us_qbo_invoice('1020', 9821.75, opening=8560.63),
+        _us_qbo_invoice('1022', 1992.20),
+        _us_qbo_invoice('1023', 12989.36),
+        _us_qbo_invoice('1024', 8291.68),
+        _us_qbo_invoice('7001', 80, realm=CANADA_REALM),
+        _invoice('8000', 40, 'us'),
+    ])
+    page = client.get('/financial/payments?customer_id=open-windows&issuer=us')
+    assert page.status_code == 200
+    html = page.get_data(as_text=True)
+    assert 'issuerCurrency' in html
+    assert 'localToday' in html
+    paid = client.post('/api/payments', json={
+        'customer_id': 'open-windows',
+        'date': '2026-12-10',
+        'amount': '24,534.36',
+        'currency': 'usd',
+        'method': 'wire',
+        'issuer': 'us',
+        'reference': '',
+        'notes': '',
+        'invoice_ids': [1020, 1022, 1023, 1024],
+    })
+    assert paid.status_code == 200, paid.get_json()
+    body = paid.get_json()
+    assert body['issuer'] == 'us'
+    assert body['currency'] == 'usd'
+    assert body['method'] == 'wire'
+    assert body['date'] == '2026-12-10'
+    assert body['amount'] == OPEN
+    assert body['unallocated'] == 0
+    assert [(row['target_id'], row['amount']) for row in body['allocations']] == [
+        (1020, 1261.12),
+        (1022, 1992.20),
+        (1023, 12989.36),
+        (1024, 8291.68),
+    ]
+    payments = load_payments()
+    invoices = load_invoices()
+    assert len(payments) == 1
+    assert payments[0]['issuer'] == 'us'
+    for doc in ('1020', '1022', '1023', '1024'):
+        invoice = next(row for row in invoices if str(row.get('qbo_doc_number')) == doc)
+        assert invoice_balance(invoice, payments) == 0
+    canada_invoice = next(row for row in invoices if str(row.get('qbo_doc_number')) == '7001')
+    assert invoice_balance(canada_invoice, payments) == 80
+    usa = client.get('/api/financial?customer_id=open-windows&issuer=us').get_json()
+    assert usa['payments'][0]['amount'] == OPEN
+    assert usa['payments'][0]['method'] == 'wire'
+    refused = client.post('/api/payments', json={
+        'customer_id': 'open-windows',
+        'date': '2026-12-10',
+        'amount': '24,534.36',
+        'currency': 'cad',
+        'method': 'wire',
+        'issuer': 'us',
+        'invoice_ids': [1020],
+    })
+    assert refused.status_code == 400
+    assert refused.get_json()['error']
+    today = datetime.now(ZoneInfo('America/Los_Angeles')).date().isoformat()
+    dated = client.post('/api/payments', json={
+        'customer_id': 'open-windows',
+        'date': '',
+        'amount': 10,
+        'currency': 'usd',
+        'method': 'wire',
+        'issuer': 'us',
+        'invoice_ids': [8000],
+    })
+    assert dated.status_code == 200, dated.get_json()
+    assert dated.get_json()['date'] == today
+    assert dated.get_json()['issuer'] == 'us'
+    assert dated.get_json()['allocations'][0]['amount'] == 10
