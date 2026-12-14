@@ -137,7 +137,7 @@ h2,h3{color:#333}
 <h2>Record payment</h2>
 <p class="note" id="credit-summary"></p>
 {% if can_record %}
-<form id="payment-form">
+<form id="payment-form" novalidate>
 <div class="row">
 <select id="pay-issuer" aria-label="Issued by">
 <option value="">All issuers</option>
@@ -722,8 +722,15 @@ async function loadCredit() {
   const res = await fetch('/api/credit?' + params.toString());
   if (!res.ok) return;
   const credit = await res.json();
-  if (payCurrency && payCurrency.dataset.locked !== '1' && credit.currency) payCurrency.value = credit.currency;
   const issuer = selectedIssuer();
+  const forcedCurrency = issuerCurrency(issuer);
+  if (payCurrency && forcedCurrency) {
+    payCurrency.value = forcedCurrency;
+    payCurrency.disabled = true;
+  } else if (payCurrency && payCurrency.dataset.locked !== '1' && credit.currency) {
+    payCurrency.value = credit.currency;
+    payCurrency.disabled = false;
+  }
   const books = (credit.by_account || []).filter(row => !issuer || row.entity === issuer);
   let summary = credit.company || '';
   if (books.length) {
@@ -1006,64 +1013,99 @@ if (sendUnsynced) {
     loadPayments();
   });
 }
+function issuerCurrency(issuer) {
+  if (issuer === 'ca') return 'cad';
+  if (issuer === 'us') return 'usd';
+  return '';
+}
+function localToday() {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return now.getFullYear() + '-' + month + '-' + day;
+}
+function parsePaymentAmount(raw) {
+  const cleaned = String(raw == null ? '' : raw).replace(/usd|cad/ig, '').replace(/[$,\s]/g, '');
+  if (!cleaned) return NaN;
+  const number = Number(cleaned);
+  return Number.isFinite(number) ? number : NaN;
+}
 function showPaymentError(message) {
   const box = document.getElementById('payment-error');
   if (!box) return;
   box.hidden = !message;
   box.textContent = message || '';
 }
+const payDate = document.getElementById('pay-date');
+if (payDate && !payDate.value) payDate.value = localToday();
 const form = document.getElementById('payment-form');
 if (form) {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     showPaymentError('');
-    if (!confirmAction('Are you sure you want to record this payment?')) return;
-    const payload = {
-      customer_id: document.getElementById('pay-customer').value,
-      date: document.getElementById('pay-date').value,
-      amount: document.getElementById('pay-amount').value,
-      currency: document.getElementById('pay-currency').value,
-      method: document.getElementById('pay-method').value,
-      reference: document.getElementById('pay-reference').value,
-      notes: document.getElementById('pay-notes').value,
-      invoice_ids: pickedIds.map(id => Number(id))
-    };
-    const issuer = selectedIssuer();
-    if (issuer) payload.issuer = issuer;
-    let res;
     try {
-      res = await fetch('/api/payments', {
-        method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(payload)
-      });
+      const dateInput = document.getElementById('pay-date');
+      if (dateInput && !dateInput.value) dateInput.value = localToday();
+      const customerId = document.getElementById('pay-customer').value;
+      if (!customerId) {
+        showPaymentError('Choose a customer.');
+        return;
+      }
+      const issuer = selectedIssuer();
+      const currency = issuerCurrency(issuer) || document.getElementById('pay-currency').value;
+      const amount = parsePaymentAmount(document.getElementById('pay-amount').value);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        showPaymentError('Enter an amount greater than zero.');
+        return;
+      }
+      if (!confirmAction('Are you sure you want to record this payment?')) return;
+      const payload = {
+        customer_id: customerId,
+        date: dateInput ? dateInput.value : '',
+        amount: amount,
+        currency: currency,
+        method: document.getElementById('pay-method').value,
+        reference: document.getElementById('pay-reference').value,
+        notes: document.getElementById('pay-notes').value,
+        invoice_ids: pickedIds.map(id => Number(id))
+      };
+      if (issuer) payload.issuer = issuer;
+      let res;
+      try {
+        res = await fetch('/api/payments', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+      } catch (error) {
+        showPaymentError('Could not record the payment. Check the connection and try again.');
+        return;
+      }
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body || !body.id) {
+        showPaymentError((body && body.error) || 'Could not record the payment.');
+        return;
+      }
+      if (body.qbo_error) showPaymentError('Payment recorded. QuickBooks did not record it: ' + body.qbo_error);
+      else showPaymentError('');
+      const issuerEl = document.getElementById('pay-issuer');
+      const issuerValue = issuerEl ? issuerEl.value : '';
+      form.reset();
+      if (issuerEl) issuerEl.value = issuerValue;
+      document.getElementById('pay-customer').value = customerId;
+      const currencyEl = document.getElementById('pay-currency');
+      const forced = issuerCurrency(issuerValue);
+      if (currencyEl && forced) {
+        currencyEl.value = forced;
+        currencyEl.disabled = true;
+      }
+      if (dateInput) dateInput.value = localToday();
+      pickedIds = [];
+      loadPayments();
+      loadInvoices();
+      loadCredit();
     } catch (error) {
-      const message = 'Could not record the payment. Check the connection and try again.';
-      showPaymentError(message);
-      alert(message);
-      return;
+      showPaymentError('Could not record the payment. Check the connection and try again.');
     }
-    const body = await res.json().catch(() => null);
-    if (!res.ok || !body || !body.id) {
-      const message = (body && body.error) || 'Could not record the payment.';
-      showPaymentError(message);
-      alert(message);
-      return;
-    }
-    if (body.qbo_error) showPaymentError('Payment recorded. QuickBooks did not record it: ' + body.qbo_error);
-    const customer = document.getElementById('pay-customer').value;
-    const currency = document.getElementById('pay-currency');
-    const locked = currency ? currency.dataset.locked : '';
-    const currencyValue = currency ? currency.value : 'usd';
-    form.reset();
-    document.getElementById('pay-customer').value = customer;
-    if (currency) {
-      currency.value = currencyValue;
-      if (locked) currency.dataset.locked = locked;
-    }
-    pickedIds = [];
-    loadPayments();
-    loadInvoices();
-    loadCredit();
   });
 }
 const allocPayment = document.getElementById('alloc-payment');

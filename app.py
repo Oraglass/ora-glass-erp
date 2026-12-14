@@ -14858,6 +14858,16 @@ def _fresh_payment(payment_id):
     return next(row for row in load_payments() if row.get('id') == payment_id)
 
 
+def _posted_payment_amount(value):
+    """Accept 24534.36 and the formatted amount shown on the page, such as $24,534.36."""
+    text = str(value or '').strip()
+    for token in ('USD', 'CAD', 'usd', 'cad', '$', ',', ' '):
+        text = text.replace(token, '')
+    if not text:
+        return 0.0
+    return money(text)
+
+
 def _payment_issuer(currency):
     return 'ca' if currency == 'cad' else 'us'
 
@@ -14973,10 +14983,7 @@ def record_payment():
     customer = load_customers().get(customer_id or '')
     if not customer:
         return json_error('Unknown customer.', 400)
-    try:
-        amount = money(data.get('amount'))
-    except (TypeError, ValueError):
-        return json_error('Amount must be a number.', 400)
+    amount = _posted_payment_amount(data.get('amount'))
     if amount <= 0:
         return json_error('Amount must be greater than zero.', 400)
     currency = clean_text(data.get('currency'), 8).lower()
@@ -14986,7 +14993,9 @@ def record_payment():
     if method not in PAYMENT_METHODS:
         return json_error('Unknown payment method.', 400)
     paid_on = clean_text(data.get('date'), 10)
-    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', paid_on):
+    if not paid_on:
+        paid_on = datetime.now(ZoneInfo('America/Los_Angeles')).date().isoformat()
+    elif not re.fullmatch(r'\d{4}-\d{2}-\d{2}', paid_on):
         return json_error('Payment date is required.', 400)
     now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     invoice_ids = data.get('invoice_ids')
