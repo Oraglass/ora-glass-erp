@@ -6,11 +6,14 @@ One QuickBooks invoice can cover several orders. One order can sit on several in
 
 import os
 import re
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from storage import (
-    atomic_write_json, data_dir, load_customers, load_invoices, load_orders,
-    load_payments, lock_for, read_json, save_orders,
+    atomic_write_json, data_dir, load_customers as _load_customers_disk,
+    load_invoices as _load_invoices_disk, load_orders as _load_orders_disk,
+    load_payments, lock_for, read_json, save_orders as _save_orders_disk,
 )
 
 
@@ -18,7 +21,101 @@ def _path():
     return os.path.join(data_dir(), 'qb_order_links.json')
 
 
-def load_links():
+class _Books:
+    """One in-memory copy of the files a recheck reads over and over.
+
+    The pass mutates these lists and writes each file once at the end.
+    Indexes are rebuilt only after a write, never by rereading JSON.
+    """
+
+    def __init__(self):
+        self.orders = _load_orders_disk()
+        self.invoices = _load_invoices_disk()
+        self.links = _read_links_disk()
+        self.choices = _read_choices_disk()
+        self.customers = _load_customers_disk()
+        self.orders_dirty = False
+        self.links_dirty = False
+        self.link_by_order = None
+        self.link_by_invoice = None
+        self.candidates = None
+        self.invoices_by_id = None
+        self.qb_by_customer = None
+        self.native_ids = None
+        self.choice_map = None
+        self.job_level = {}
+        self.orders_by_sig = None
+        self.orders_by_pack = None
+        self.lines_by_sig = None
+        self.lines_by_pack = None
+        self.sig_aliases = None
+
+
+_tls = threading.local()
+
+
+def _books():
+    return getattr(_tls, 'books', None)
+
+
+def _flush_books(books):
+    """Write dirty files one at a time. Do not hold one file's lock across another."""
+    if books.orders_dirty:
+        _save_orders_disk(books.orders)
+        books.orders_dirty = False
+    if books.links_dirty:
+        _write_links_disk(books.links)
+        books.links_dirty = False
+
+
+@contextmanager
+def _open_books():
+    current = _books()
+    if current is not None:
+        yield current
+        return
+    books = _Books()
+    _tls.books = books
+    try:
+        yield books
+    finally:
+        try:
+            _flush_books(books)
+        finally:
+            _tls.books = None
+
+
+def load_orders():
+    books = _books()
+    if books is not None:
+        return books.orders
+    return _load_orders_disk()
+
+
+def save_orders(orders):
+    books = _books()
+    if books is not None:
+        books.orders = orders
+        books.orders_dirty = True
+        return
+    _save_orders_disk(orders)
+
+
+def load_invoices():
+    books = _books()
+    if books is not None:
+        return books.invoices
+    return _load_invoices_disk()
+
+
+def load_customers():
+    books = _books()
+    if books is not None:
+        return books.customers
+    return _load_customers_disk()
+
+
+def _read_links_disk():
     path = _path()
     with lock_for(path):
         rows = read_json(path, [])
@@ -27,10 +124,209 @@ def load_links():
     return [row for row in rows if isinstance(row, dict)]
 
 
-def save_links(rows):
+def _write_links_disk(rows):
     path = _path()
     with lock_for(path):
         atomic_write_json(path, rows)
+
+
+def load_links():
+    books = _books()
+    if books is not None:
+        return books.links
+    return _read_links_disk()
+
+
+def save_links(rows):
+    books = _books()
+    if books is not None:
+        books.links = rows
+        books.links_dirty = True
+        books.link_by_order = None
+        books.link_by_invoice = None
+        return
+    _write_links_disk(rows)
+
+
+def _ensure_link_index(books):
+    if books.link_by_order is not None:
+        return
+    by_order = {}
+    by_invoice = {}
+    for row in books.links:
+        by_order.setdefault(row.get('order_id'), []).append(row)
+        by_invoice.setdefault(row.get('invoice_id'), []).append(row)
+    books.link_by_order = by_order
+    books.link_by_invoice = by_invoice
+
+
+def _ensure_invoice_index(books):
+    if books.invoices_by_id is not None:
+        return
+    books.invoices_by_id = {row.get('id'): row for row in books.invoices if isinstance(row, dict)}
+    native = set()
+    grouped = {}
+    for invoice in books.invoices:
+        if not isinstance(invoice, dict):
+            continue
+        if (
+            not invoice.get('voided')
+            and invoice.get('doc_type') != 'credit_note'
+            and (invoice.get('kind') or 'customer') != 'intercompany'
+            and invoice.get('source') != 'quickbooks'
+            and not invoice.get('qbo_origin')
+            and invoice.get('order_id')
+        ):
+            native.add(invoice.get('order_id'))
+        if _is_qb_invoice(invoice) and manual_invoicing_enabled(invoice.get('customer_id')):
+            grouped.setdefault(invoice.get('customer_id'), []).append(invoice)
+    for rows in grouped.values():
+        rows.sort(key=lambda invoice: (_day(invoice.get('invoice_date')) or '9999', invoice.get('id') or 0))
+    books.native_ids = native
+    books.qb_by_customer = grouped
+
+
+def _ensure_candidate_index(books):
+    if books.candidates is not None:
+        return
+    grouped = {}
+    for order in books.orders:
+        if not isinstance(order, dict):
+            continue
+        if order.get('customer_id') is None:
+            continue
+        if str(order.get('status') or '') == 'voided' or order.get('legacy'):
+            continue
+        grouped.setdefault(order.get('customer_id'), []).append(order)
+    books.candidates = grouped
+
+
+def _ensure_job_index(books):
+    """Group orders and invoice lines by job words so a recheck does not compare every pair."""
+    if books.orders_by_sig is not None and books.lines_by_sig is not None:
+        return
+    import job_names
+    if books.sig_aliases is None:
+        aliases = {}
+        for row in job_names._load_decisions():
+            if row.get('decision') != 'same':
+                continue
+            parts = str(row.get('id') or '').split('\n')
+            if len(parts) != 3:
+                continue
+            customer_id, left, right = parts
+            aliases.setdefault((customer_id, left), set()).add(right)
+            aliases.setdefault((customer_id, right), set()).add(left)
+        books.sig_aliases = aliases
+    if books.orders_by_sig is None:
+        by_sig = {}
+        by_pack = {}
+        for order in books.orders:
+            if not isinstance(order, dict):
+                continue
+            if str(order.get('status') or '') == 'voided' or order.get('legacy'):
+                continue
+            customer_id = order.get('customer_id')
+            project = project_text(order)
+            signature = job_names._signature(project)
+            by_sig.setdefault((customer_id, signature), []).append(order)
+            found = job_names.identity(project)
+            for token in list(found['codes']) + list(found['names']):
+                by_sig.setdefault((customer_id, 't:' + token), []).append(order)
+            for number in packing_numbers(order):
+                by_pack.setdefault((customer_id, str(number).casefold()), []).append(order)
+        books.orders_by_sig = by_sig
+        books.orders_by_pack = by_pack
+    if books.lines_by_sig is None:
+        _ensure_invoice_index(books)
+        by_sig = {}
+        by_pack = {}
+        for customer_id, invoices in books.qb_by_customer.items():
+            for invoice in invoices:
+                for line in _invoice_lines(invoice):
+                    text = _line_text(line)
+                    if not text:
+                        continue
+                    row = (invoice, text, _line_amount(line))
+                    signature = job_names._signature(text)
+                    by_sig.setdefault((customer_id, signature), []).append(row)
+                    found = job_names.identity(text)
+                    for token in list(found['codes']) + list(found['names']):
+                        by_sig.setdefault((customer_id, 't:' + token), []).append(row)
+                    for token in job_names.packing_tokens(text):
+                        by_pack.setdefault((customer_id, token), []).append(row)
+        books.lines_by_sig = by_sig
+        books.lines_by_pack = by_pack
+
+
+def _orders_for_text(customer_id, text):
+    """Orders that might match this line. None when the file cache is not open."""
+    books = _books()
+    if books is None:
+        return None
+    import job_names
+    _ensure_job_index(books)
+    signature = job_names._signature(text)
+    keys = [signature]
+    keys.extend(books.sig_aliases.get((customer_id, signature), ()))
+    found_id = job_names.identity(text)
+    for token in list(found_id['codes']) + list(found_id['names']):
+        bucket = books.orders_by_sig.get((customer_id, 't:' + token), ())
+        if len(bucket) <= 12:
+            keys.append('t:' + token)
+    packs = job_names.packing_tokens(text)
+    if not keys and not packs:
+        _ensure_candidate_index(books)
+        return list(books.candidates.get(customer_id, ()))
+    found = []
+    seen = set()
+    for key in keys:
+        for order in books.orders_by_sig.get((customer_id, key), ()):
+            if order.get('id') in seen:
+                continue
+            seen.add(order.get('id'))
+            found.append(order)
+    for token in packs:
+        for order in books.orders_by_pack.get((customer_id, token), ()):
+            if order.get('id') in seen:
+                continue
+            seen.add(order.get('id'))
+            found.append(order)
+    return found
+
+
+def _invoices_for_order(order):
+    """QuickBooks invoices that might match this order. None when the cache is not open."""
+    books = _books()
+    if books is None or not isinstance(order, dict):
+        return None
+    import job_names
+    _ensure_job_index(books)
+    customer_id = order.get('customer_id')
+    project = project_text(order)
+    signature = job_names._signature(project)
+    keys = [signature]
+    keys.extend(books.sig_aliases.get((customer_id, signature), ()))
+    found_id = job_names.identity(project)
+    for token in list(found_id['codes']) + list(found_id['names']):
+        bucket = books.lines_by_sig.get((customer_id, 't:' + token), ())
+        if len(bucket) <= 12:
+            keys.append('t:' + token)
+    found = []
+    seen = set()
+    for key in keys:
+        for invoice, _text, _amount in books.lines_by_sig.get((customer_id, key), ()):
+            if invoice.get('id') in seen:
+                continue
+            seen.add(invoice.get('id'))
+            found.append(invoice)
+    for number in packing_numbers(order):
+        for invoice, _text, _amount in books.lines_by_pack.get((customer_id, str(number).casefold()), ()):
+            if invoice.get('id') in seen:
+                continue
+            seen.add(invoice.get('id'))
+            found.append(invoice)
+    return found
 
 
 def books_issuer(order):
@@ -65,10 +361,18 @@ def parse_numbers(text):
 
 
 def links_for_order(order_id):
+    books = _books()
+    if books is not None:
+        _ensure_link_index(books)
+        return list(books.link_by_order.get(order_id, ()))
     return [row for row in load_links() if row.get('order_id') == order_id]
 
 
 def orders_for_invoice(invoice_id):
+    books = _books()
+    if books is not None:
+        _ensure_link_index(books)
+        return list(books.link_by_invoice.get(invoice_id, ()))
     return [row for row in load_links() if row.get('invoice_id') == invoice_id]
 
 
@@ -304,6 +608,10 @@ def has_native_customer_invoice(order):
     order_id = (order or {}).get('id')
     if not order_id:
         return False
+    books = _books()
+    if books is not None:
+        _ensure_invoice_index(books)
+        return order_id in books.native_ids
     for invoice in load_invoices():
         if not isinstance(invoice, dict) or invoice.get('voided'):
             continue
@@ -356,14 +664,24 @@ def _focus_job_orders(orders, text, invoice):
     )
 
 
-def _job_match(order, text):
+def _relation(order, text):
     import job_names
-    return job_names.relation(order.get('customer_id'), project_text(order), text) == 'exact'
+    key = (order.get('customer_id'), project_text(order), text)
+    books = _books()
+    if books is not None and key in books.job_level:
+        return books.job_level[key]
+    level = job_names.relation(key[0], key[1], text)
+    if books is not None:
+        books.job_level[key] = level
+    return level
+
+
+def _job_match(order, text):
+    return _relation(order, text) == 'exact'
 
 
 def _possible_match(order, text):
-    import job_names
-    return job_names.relation(order.get('customer_id'), project_text(order), text) == 'possible'
+    return _relation(order, text) == 'possible'
 
 
 def possible_line_rows(invoice, orders=None):
@@ -557,14 +875,29 @@ def _choice_path():
     return os.path.join(data_dir(), 'invoice_choices.json')
 
 
-def _load_choices():
+def _read_choices_disk():
     rows = read_json(_choice_path(), [])
     if not isinstance(rows, list):
         return []
     return [row for row in rows if isinstance(row, dict)]
 
 
+def _load_choices():
+    books = _books()
+    if books is not None:
+        return books.choices
+    return _read_choices_disk()
+
+
 def _choice_for(order_id, invoice_id):
+    books = _books()
+    if books is not None:
+        if books.choice_map is None:
+            books.choice_map = {
+                (row.get('order_id'), row.get('invoice_id')): row.get('decision') or ''
+                for row in books.choices
+            }
+        return books.choice_map.get((order_id, invoice_id), '')
     for row in _load_choices():
         if row.get('order_id') == order_id and row.get('invoice_id') == invoice_id:
             return row.get('decision') or ''
@@ -596,6 +929,10 @@ def remember_invoice_choice(order_id, invoice_id, decision, user=None):
 
 
 def _customer_qb_invoices(customer_id):
+    books = _books()
+    if books is not None:
+        _ensure_invoice_index(books)
+        return books.qb_by_customer.get(customer_id, [])
     if not manual_invoicing_enabled(customer_id):
         return []
     rows = []
@@ -630,7 +967,10 @@ def _invoice_kept_for_order(order, invoice, hit):
     text = hit.get('text') or ''
     peers = []
     job_owner = False
-    for other in _candidate_orders(order.get('customer_id')):
+    pool = _orders_for_text(order.get('customer_id'), text)
+    if pool is None:
+        pool = _candidate_orders(order.get('customer_id'))
+    for other in pool:
         if not _date_ok(other, invoice):
             continue
         if _job_match(other, text):
@@ -650,7 +990,10 @@ def fitting_invoices(order):
     if not isinstance(order, dict) or order.get('legacy'):
         return []
     kept = []
-    for invoice in _customer_qb_invoices(order.get('customer_id')):
+    invoices = _invoices_for_order(order)
+    if invoices is None:
+        invoices = _customer_qb_invoices(order.get('customer_id'))
+    for invoice in invoices:
         hits = [hit for hit in _line_hits(order, invoice) if _invoice_kept_for_order(order, invoice, hit)]
         if hits:
             kept.append((invoice, hits))
@@ -680,8 +1023,11 @@ def _real_can_take(invoice, text):
     An order that was given a different invoice does not keep this line.
     Several newer orders, or two invoices waiting for a choice, do.
     """
+    pool = _orders_for_text(invoice.get('customer_id'), text)
+    if pool is None:
+        pool = _candidate_orders(invoice.get('customer_id'))
     owners = [
-        order for order in _candidate_orders(invoice.get('customer_id'))
+        order for order in pool
         if _date_ok(order, invoice) and (_job_match(order, text) or _packing_number_match(order, text))
     ]
     if not owners:
@@ -904,6 +1250,10 @@ def _candidate_orders(customer_id):
     A Canadian order can sit on a US QuickBooks invoice when the job name matches.
     Approved, made, sent, and delivered orders are all eligible.
     """
+    books = _books()
+    if books is not None:
+        _ensure_candidate_index(books)
+        return list(books.candidates.get(customer_id, ()))
     found = []
     for order in load_orders():
         if not isinstance(order, dict):
@@ -1003,7 +1353,6 @@ def _link_by_lines(invoice):
     number = str(invoice.get('qbo_doc_number') or invoice.get('number') or '').strip()
     if not manual_invoicing_enabled(invoice.get('customer_id')):
         return [], [], [], [], []
-    orders = _candidate_orders(invoice.get('customer_id'))
     amounts = {}
     reasons = {}
     memos = {}
@@ -1016,7 +1365,10 @@ def _link_by_lines(invoice):
         text = _line_text(line)
         if not str(text).strip():
             continue
-        by_job = [order for order in orders if _job_match(order, text) and _date_ok(order, invoice)]
+        pool = _orders_for_text(invoice.get('customer_id'), text)
+        if pool is None:
+            pool = _candidate_orders(invoice.get('customer_id'))
+        by_job = [order for order in pool if _job_match(order, text) and _date_ok(order, invoice)]
         if by_job:
             focused, needs_choice = _focus_job_orders(by_job, text, invoice)
             if needs_choice:
@@ -1039,11 +1391,11 @@ def _link_by_lines(invoice):
                 continue
             by_job = focused
         suggested = [
-            order for order in orders
+            order for order in pool
             if _possible_match(order, text) and _date_ok(order, invoice)
         ]
         by_list = [
-            order for order in orders
+            order for order in pool
             if order not in by_job and order not in suggested
             and _packing_number_match(order, text) and _date_ok(order, invoice)
         ]
@@ -1344,7 +1696,10 @@ def _mark_legacy_coverage(invoice, orders):
         text = _line_text(line)
         if not str(text).strip():
             continue
-        line_reals = [order for order in reals if _job_match(order, text)]
+        pool = _orders_for_text(customer_id, text)
+        if pool is None:
+            pool = reals
+        line_reals = [order for order in pool if not order.get('legacy') and _job_match(order, text)]
         for order in legacies:
             if not _legacy_should_show(order, invoice, text, line_reals):
                 continue
@@ -1369,17 +1724,26 @@ def _mark_legacy_coverage(invoice, orders):
     return covered, dirty, covered_text
 
 
-def acknowledge_legacy_coverage(customer_id=None):
-    """Apply the date rules to stored QuickBooks invoices. Does not call QuickBooks."""
+def _acknowledge_legacy_coverage(customer_id=None):
     changed = False
-    for invoice in load_invoices():
+    for invoice in list(load_invoices()):
         if not _is_qb_invoice(invoice):
             continue
         if customer_id and invoice.get('customer_id') != customer_id:
             continue
-        attach_synced_invoice(invoice)
+        _attach_synced(invoice)
         changed = True
+    if changed:
+        reconcile_auto_links()
     return changed
+
+
+def acknowledge_legacy_coverage(customer_id=None):
+    """Apply the date rules to stored QuickBooks invoices. Does not call QuickBooks."""
+    if _books() is not None:
+        return _acknowledge_legacy_coverage(customer_id)
+    with _open_books():
+        return _acknowledge_legacy_coverage(customer_id)
 
 
 def _link_marked_by_number(invoice):
@@ -1515,6 +1879,10 @@ def _clip(text, limit=80):
 
 
 def _invoice_by_id(invoice_id):
+    books = _books()
+    if books is not None:
+        _ensure_invoice_index(books)
+        return books.invoices_by_id.get(invoice_id)
     for invoice in load_invoices():
         if invoice.get('id') == invoice_id:
             return invoice
@@ -1757,14 +2125,8 @@ def _report_text(matches, unmatched_lines, skipped, conflicts, possible=None, co
     return ' '.join(parts)
 
 
-def attach_synced_invoice(invoice):
-    """Link a synced QuickBooks invoice to this customer's orders. Does not call QuickBooks.
-
-    A typed invoice number still links an order that was marked by hand.
-    A line description links every non-voided order whose job name is on the line,
-    even when that order has no packing list and uses another currency.
-    The customer must still use manual QuickBooks invoicing.
-    """
+def _attach_synced(invoice):
+    """Link one invoice. The caller reconciles once for the whole pass."""
     if not _is_qb_invoice(invoice):
         return {
             'linked': [], 'conflicts': [], 'unmatched_lines': [], 'skipped_orders': [],
@@ -1777,7 +2139,6 @@ def attach_synced_invoice(invoice):
     for row in by_number:
         if row.get('order_id') not in seen:
             linked.append(row)
-    reconcile_auto_links()
     return {
         'linked': linked,
         'conflicts': conflicts,
@@ -1788,7 +2149,24 @@ def attach_synced_invoice(invoice):
     }
 
 
-def recheck_all():
+def attach_synced_invoice(invoice):
+    """Link a synced QuickBooks invoice to this customer's orders. Does not call QuickBooks.
+
+    A typed invoice number still links an order that was marked by hand.
+    A line description links every non-voided order whose job name is on the line,
+    even when that order has no packing list and uses another currency.
+    The customer must still use manual QuickBooks invoicing.
+    One invoice reconciles once. A full recheck reconciles once for every invoice.
+    """
+    if _books() is not None:
+        return _attach_synced(invoice)
+    with _open_books():
+        result = _attach_synced(invoice)
+        reconcile_auto_links()
+        return result
+
+
+def _recheck_all():
     """Match stored QuickBooks invoices to orders. Does not call QuickBooks."""
     linked = []
     conflicts = []
@@ -1830,6 +2208,18 @@ def recheck_all():
             matches, unmatched, skipped, conflicts, possible, confirmations, invoice_choices,
         ),
     }
+
+
+def recheck_all():
+    """Match stored QuickBooks invoices to orders. Does not call QuickBooks.
+
+    Orders, invoices, links, and remembered choices are read once. They are
+    written once at the end, after every invoice has been matched.
+    """
+    if _books() is not None:
+        return _recheck_all()
+    with _open_books():
+        return _recheck_all()
 
 
 def replacement_prompts():

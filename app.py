@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import tempfile
+import threading
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 from io import BytesIO
@@ -1477,9 +1478,19 @@ def bootstrap_admin():
     return 'created'
 
 
+_bootstrap_lock = threading.Lock()
+
+
 def bootstrap_once():
     if _state['bootstrapped']:
         return
+    with _bootstrap_lock:
+        if _state['bootstrapped']:
+            return
+        _bootstrap_work()
+
+
+def _bootstrap_work():
     os.makedirs(data_dir(), exist_ok=True)
     if os.environ.get('AUTO_SEED', '1') != '0':
         apply_seed(issue_links=False)

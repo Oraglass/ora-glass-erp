@@ -118,12 +118,22 @@ def _decision_path():
     return os.path.join(data_dir(), 'job_name_decisions.json')
 
 
+_decision_cache = {}
+
+
 def _load_decisions():
+    """Read the remembered answers once per file until someone saves a new one."""
+    path = _decision_path()
+    cached = _decision_cache.get(path)
+    if cached is not None:
+        return cached
     from storage import read_json
-    rows = read_json(_decision_path(), [])
+    rows = read_json(path, [])
     if not isinstance(rows, list):
-        return []
-    return [row for row in rows if isinstance(row, dict)]
+        rows = []
+    stored = [row for row in rows if isinstance(row, dict)]
+    _decision_cache[path] = stored
+    return stored
 
 
 def _pair_id(customer_id, left, right):
@@ -145,11 +155,14 @@ def remember_decision(customer_id, left, right, decision, user=None):
     from storage import atomic_write_json, lock_for
     if decision not in {'same', 'different'}:
         return
+    from storage import read_json
     path = _decision_path()
     marker = _pair_id(customer_id, left, right)
     with lock_for(path):
-        rows = _load_decisions()
-        kept = [row for row in rows if row.get('id') != marker]
+        rows = read_json(path, [])
+        if not isinstance(rows, list):
+            rows = []
+        kept = [row for row in rows if isinstance(row, dict) and row.get('id') != marker]
         kept.append({
             'id': marker,
             'customer_id': customer_id,
@@ -160,6 +173,7 @@ def remember_decision(customer_id, left, right, decision, user=None):
             'by': (user or {}).get('email') or '',
         })
         atomic_write_json(path, kept)
+    _decision_cache[path] = kept
 
 
 _PACKING_TOKEN = re.compile(r'(?<![a-z0-9])((?:d|xf)\d{6,})(?![a-z0-9])', re.I)
