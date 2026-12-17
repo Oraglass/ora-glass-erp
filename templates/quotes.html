@@ -219,13 +219,132 @@ function selectCurrency(c){if(selectedCurrency&&selectedCurrency!==c&&(quoteItem
 const sealantOptions=[];document.querySelectorAll('#sealant1 option').forEach(o=>{if(o.value)sealantOptions.push({value:o.value,text:o.textContent})});
 function showSize(glassId,sizeId){const el=document.getElementById(glassId);const sizeEl=document.getElementById(sizeId);const sel=el.options[el.selectedIndex];sizeEl.textContent=sel&&sel.dataset.size?'('+sel.dataset.size+')':''}
 function updateSealant(spacerId,sealantId){const spacerVal=document.getElementById(spacerId).value;const sealantEl=document.getElementById(sealantId);const note=document.getElementById(sealantId+'-note');function setNote(text){if(note)note.textContent=text||''}if(!spacerVal||spacerVal==='n/a'){sealantEl.innerHTML='<option value="">n/a</option>';setNote('');return}const match=SEALANT_MATCH[spacerVal]||{selected:null,options:sealantOptions.map(function(s){return s.value}),message:'No matching sealant found. Choose a sealant.'};sealantEl.innerHTML='';if(!match.selected){const placeholder=document.createElement('option');placeholder.value='';placeholder.text='No matching sealant — choose one';placeholder.selected=true;sealantEl.appendChild(placeholder)}(match.options||[]).forEach(function(name){const opt=document.createElement('option');opt.value=name;opt.text=name;if(name===match.selected)opt.selected=true;sealantEl.appendChild(opt)});setNote(match.message)}
-function updateTemper(glassId,temperId){const glassEl=document.getElementById(glassId);const temperEl=document.getElementById(temperId);const selected=glassEl.options[glassEl.selectedIndex];if(!selected||!selected.value||selected.value==='n/a'){temperEl.innerHTML='<option value="n/a">Annealed</option>';return}const name=selected.value.toLowerCase();const isQ=name.includes('q-');const isVT=name.includes(' vt');const canTemper=isQ||isVT||name.includes('clear')||name.includes('solarcoat')||name.includes('bronze')||name.includes('ezp')||name.includes('sandblast');const canAnneal=!isQ&&!isVT&&!name.includes('i89');temperEl.innerHTML='';if(canAnneal){const opt=document.createElement('option');opt.value='n/a';opt.text='Annealed';if(!canTemper)opt.selected=true;temperEl.appendChild(opt)}if(canTemper){const opt=document.createElement('option');opt.value='yes';opt.text='Tempered';if(!canAnneal)opt.selected=true;temperEl.appendChild(opt)}}
-document.getElementById('glass1').addEventListener('change',function(){updateTemper('glass1','temper1');showSize('glass1','size1')});
+const TEMPER_SWITCH = {{ temper_switch|tojson }};
+function twinChoice(name) {
+  const row = TEMPER_SWITCH[name];
+  if (!row) return null;
+  const annealed = row.annealed || '';
+  const tempered = row.tempered || '';
+  if (!annealed && !tempered) return null;
+  if (annealed === name && tempered === name) return null;
+  return row;
+}
+function alignSelectPair(glass, temper) {
+  if (!glass || !temper) return false;
+  const row = TEMPER_SWITCH[glass.value];
+  if (!row) return false;
+  const next = temper.value === 'yes' ? row.tempered : row.annealed;
+  if (!next || next === glass.value) return false;
+  if (!Array.from(glass.options).some(opt => opt.value === next)) return false;
+  glass.value = next;
+  return true;
+}
+function temperPair(select) {
+  if (!select || select.tagName !== 'SELECT') return null;
+  const part = select.getAttribute('data-part') || '';
+  const field = select.getAttribute('data-field') || '';
+  const glassLike = part === 'glass' || field === 'product' || field.indexOf('glass') === 0;
+  const temperLike = part === 'temper' || field.indexOf('temper') === 0;
+  if (!glassLike && !temperLike) return null;
+  const walk = (start, step) => {
+    let node = start;
+    while (node && node.tagName !== 'SELECT') node = node[step];
+    return node;
+  };
+  if (glassLike) {
+    const temper = walk(select.nextElementSibling, 'nextElementSibling');
+    if (temper && ((temper.getAttribute('data-part') === 'temper') || (temper.getAttribute('data-field') || '').indexOf('temper') === 0)) return {glass: select, temper: temper};
+  }
+  if (temperLike) {
+    const glass = walk(select.previousElementSibling, 'previousElementSibling');
+    const glassField = glass ? (glass.getAttribute('data-field') || '') : '';
+    if (glass && (glass.getAttribute('data-part') === 'glass' || glassField === 'product' || glassField.indexOf('glass') === 0)) return {glass: glass, temper: select};
+  }
+  return null;
+}
+window.temperPair = temperPair;
+window.alignSelectPair = alignSelectPair;
+document.addEventListener('change', function(event) {
+  const select = event.target;
+  if (!select || select.id) return;
+  const pair = temperPair(select);
+  if (!pair) return;
+  alignSelectPair(pair.glass, pair.temper);
+});
+function updateTemper(glassId, temperId, keep) {
+  const glassEl = document.getElementById(glassId);
+  const temperEl = document.getElementById(temperId);
+  const selected = glassEl.options[glassEl.selectedIndex];
+  if (!selected || !selected.value || selected.value === 'n/a') {
+    temperEl.innerHTML = '<option value="n/a">Annealed</option>';
+    return;
+  }
+  const choice = twinChoice(selected.value);
+  if (choice) {
+    temperEl.innerHTML = '';
+    if (choice.annealed) {
+      const opt = document.createElement('option');
+      opt.value = 'n/a';
+      opt.text = 'Annealed';
+      temperEl.appendChild(opt);
+    }
+    if (choice.tempered) {
+      const opt = document.createElement('option');
+      opt.value = 'yes';
+      opt.text = 'Tempered';
+      temperEl.appendChild(opt);
+    }
+    if (keep === 'yes' && choice.tempered) temperEl.value = 'yes';
+    else if (keep === 'n/a' && choice.annealed) temperEl.value = 'n/a';
+    else if (choice.tempered === selected.value && choice.annealed !== selected.value) temperEl.value = 'yes';
+    else temperEl.value = 'n/a';
+    return;
+  }
+  const name = selected.value.toLowerCase();
+  const isQ = name.includes('q-');
+  const isVT = name.includes(' vt');
+  const canTemper = isQ || isVT || name.includes('clear') || name.includes('solarcoat') || name.includes('bronze') || name.includes('ezp') || name.includes('sandblast');
+  const canAnneal = !isQ && !isVT && !name.includes('i89');
+  temperEl.innerHTML = '';
+  if (canAnneal) {
+    const opt = document.createElement('option');
+    opt.value = 'n/a';
+    opt.text = 'Annealed';
+    if (!canTemper) opt.selected = true;
+    temperEl.appendChild(opt);
+  }
+  if (canTemper) {
+    const opt = document.createElement('option');
+    opt.value = 'yes';
+    opt.text = 'Tempered';
+    if (!canAnneal) opt.selected = true;
+    temperEl.appendChild(opt);
+  }
+  if ((keep === 'yes' || keep === 'n/a') && Array.from(temperEl.options).some(opt => opt.value === keep)) temperEl.value = keep;
+}
+function refreshQuoteLite(glassId, temperId, sizeId) {
+  const temper = document.getElementById(temperId);
+  const keep = temper ? temper.value : 'n/a';
+  alignSelectPair(document.getElementById(glassId), temper);
+  updateTemper(glassId, temperId, keep);
+  if (sizeId) showSize(glassId, sizeId);
+}
+document.getElementById('glass1').addEventListener('change',function(){refreshQuoteLite('glass1','temper1','size1')});
 function liteIsEmpty(value){return !value||value==='n/a'}
 function clearSpacerAndSealant(prefix,which){const spacer=document.getElementById(prefix+'spacer'+which);const sealant=document.getElementById(prefix+'sealant'+which);const temper=document.getElementById(prefix+'temper'+which);if(spacer)spacer.value='';if(sealant)sealant.value='';if(temper)temper.value='n/a';if(spacer&&sealant)updateSealant(spacer.id,sealant.id)}
 function onLiteChange(prefix,layer){const glass=document.getElementById(prefix+'glass'+layer);if(!glass)return;function restoreSealant(which){const spacer=document.getElementById(prefix+'spacer'+which);const sealant=document.getElementById(prefix+'sealant'+which);if(spacer&&sealant&&!liteIsEmpty(spacer.value))updateSealant(spacer.id,sealant.id)}if(!liteIsEmpty(glass.value)){if(layer==='3')restoreSealant('2');if(layer==='2')restoreSealant('1');return}if(layer==='3')clearSpacerAndSealant(prefix,'2');if(layer==='2'){clearSpacerAndSealant(prefix,'1');const inner=document.getElementById(prefix+'glass3');if(inner)inner.value='';clearSpacerAndSealant(prefix,'2')}}
-document.getElementById('glass2').addEventListener('change',function(){onLiteChange('','2');updateTemper('glass2','temper2');showSize('glass2','size2')});
-document.getElementById('glass3').addEventListener('change',function(){onLiteChange('','3');updateTemper('glass3','temper3');showSize('glass3','size3')});
+document.getElementById('glass2').addEventListener('change',function(){onLiteChange('','2');refreshQuoteLite('glass2','temper2','size2')});
+document.getElementById('glass3').addEventListener('change',function(){onLiteChange('','3');refreshQuoteLite('glass3','temper3','size3')});
+['temper1','temper2','temper3'].forEach(id => {
+  document.getElementById(id).addEventListener('change', function() {
+    const layer = id.replace('temper', '');
+    const glass = document.getElementById('glass' + layer);
+    if (alignSelectPair(glass, this)) {
+      updateTemper('glass' + layer, id, this.value);
+      showSize('glass' + layer, 'size' + layer);
+    }
+  });
+});
 document.getElementById('spacer1').addEventListener('change',()=>updateSealant('spacer1','sealant1'));
 document.getElementById('spacer2').addEventListener('change',()=>updateSealant('spacer2','sealant2'));
 function autoCalc(){if(!selectedCurrency)return;const g1=document.getElementById('glass1').value;const s1=document.getElementById('spacer1').value;const g2=document.getElementById('glass2').value;const s2=document.getElementById('spacer2').value;const g3=document.getElementById('glass3').value;if(!g1||g1==='n/a')return;if(g2&&g2!=='n/a'&&(!s1||s1==='n/a')){alert('Select Spacer 1 before Layer B');return}if(g3&&g3!=='n/a'&&(!s2||s2==='n/a')){alert('Select Spacer 2 before Layer C');return}if(g3&&g3!=='n/a'&&(!g2||g2==='n/a')){alert('Select Layer B before Layer C');return}calculate()}
@@ -391,15 +510,34 @@ function checkSheetSize() {
 }
 async function calcSize(){if(!selectedCurrency)return;if(!checkSheetSize())return;const g1=document.getElementById('s-glass1').value;const s1=document.getElementById('s-spacer1').value;const g2=document.getElementById('s-glass2').value;const s2=document.getElementById('s-spacer2').value;const g3=document.getElementById('s-glass3').value;if(!g1||g1==='n/a')return;if(g2&&g2!=='n/a'&&(!s1||s1==='n/a')){alert('Select Spacer 1 before Layer B');return}if(g3&&g3!=='n/a'&&(!s2||s2==='n/a')){alert('Select Spacer 2 before Layer C');return}if(g3&&g3!=='n/a'&&(!g2||g2==='n/a')){alert('Select Layer B before Layer C');return}const w=parseFloat(document.getElementById('width').value)||0;const h=parseFloat(document.getElementById('height').value)||0;const pcs=parseInt(document.getElementById('pieces').value)||1;const unit=document.getElementById('unit').value;let sqf=0;if(unit==='mm'){sqf=(w*h)/92903.04}else{sqf=(w*h)/144}console.log('Calc:',w,h,unit,sqf);document.getElementById('area').textContent=sqf.toFixed(2);document.getElementById('pcs').textContent=pcs;const data={glass1:g1,glass2:g2,glass3:g3,temper1:document.getElementById('s-temper1').value,temper2:document.getElementById('s-temper2').value,temper3:document.getElementById('s-temper3').value,spacer1:s1,spacer2:s2,sealant1:document.getElementById('s-sealant1').value,sealant2:document.getElementById('s-sealant2').value,tier:document.getElementById('s-tier').value,fx_rate:erpRate};const res=await fetch('/api/calculate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const result=await res.json();const mult=selectedCurrency==='cad'?erpRate:1;const curr=selectedCurrency.toUpperCase();document.getElementById('s-curr-label').textContent=curr;document.getElementById('s-curr-label2').textContent=curr;document.getElementById('s-curr-label3').textContent=curr;document.getElementById('s-price-sqf').textContent=formatAmount(result.price_sqf*mult);window.sizeMinimumSqf=Number(result.minimum_sqf)||0;const chargedSqf=Math.max(sqf,(draftQuoteId&&window.draftMinimumSqf!=null)?Number(window.draftMinimumSqf):Number(result.minimum_sqf)||0);document.getElementById('area').textContent=chargedSqf.toFixed(2);const areaTotal=document.getElementById('area-total');if(areaTotal)areaTotal.textContent=(chargedSqf*pcs).toFixed(2);const minimumNote=document.getElementById('minimum-sqf-note');if(minimumNote){const shown=(draftQuoteId&&window.draftMinimumSqf!=null)?Number(window.draftMinimumSqf):Number(result.minimum_sqf)||0;minimumNote.hidden=!(shown>0);minimumNote.textContent=shown>0?('Pieces smaller than '+shown+' sq ft are charged as '+shown+' sq ft.'):'';}const pricePerPc=result.price_sqf*chargedSqf*mult;document.getElementById('s-price').textContent=formatAmount(pricePerPc);document.getElementById('s-total').textContent=formatAmount(pricePerPc*pcs);document.getElementById('s-igu-name').textContent=generateSizeIGUName();document.getElementById('size-result').style.display='block';const vitroNote=document.getElementById('clear-vitro-note');if(vitroNote)vitroNote.hidden=!window.clearVitroRequired}
 function generateSizeIGUName(){const g1=document.getElementById('s-glass1').value;const g2=document.getElementById('s-glass2').value;const g3=document.getElementById('s-glass3').value;const s1=document.getElementById('s-spacer1').value;const s2=document.getElementById('s-spacer2').value;const se1=document.getElementById('s-sealant1').value;const se2=document.getElementById('s-sealant2').value;const t1=document.getElementById('s-temper1').value;const t2=document.getElementById('s-temper2').value;const t3=document.getElementById('s-temper3').value;function cleanGlass(name,temper){if(!name||name==='n/a')return'';let n=name.replace(' Jumbo','').replace(' Large','').replace(' / sqf','');const m=n.match(/(\d+)mm/);const thick=m?m[1]:'';n=n.replace(/\d+mm/,'').trim();const suffix=temper==='yes'?' Tempered':'';return thick+'mm'+n+suffix}function cleanSpacer(name,sealant){if(!name||name==='n/a')return'';const m=name.match(/(\d+)mm/);const thick=m?m[1]:'';const type=name.toLowerCase().includes('techno')?'Technoform':'SuperSpacer';const seal=sealant&&sealant.toLowerCase().includes('silicone')?'Silicone':'Polysulfide';return thick+'mm'+type+' with Argon('+seal+')'}const parts=[];const g2on=g2&&g2!=='n/a';const g3on=g3&&g3!=='n/a';if(g1&&g1!=='n/a')parts.push(cleanGlass(g1,t1));if(g2on&&s1&&s1!=='n/a')parts.push(cleanSpacer(s1,se1));if(g2on)parts.push(cleanGlass(g2,t2));if(g3on&&s2&&s2!=='n/a')parts.push(cleanSpacer(s2,se2));if(g3on)parts.push(cleanGlass(g3,t3));let totalMm=0;function addMm(value,active){if(!active)return;totalMm+=componentThickness(value)}addMm(g1,g1&&g1!=='n/a');addMm(s1,g2on&&s1&&s1!=='n/a');addMm(g2,g2on);addMm(s2,g3on&&s2&&s2!=='n/a');addMm(g3,g3on);const inches=totalMm/25.4;const whole=Math.floor(inches);const frac=inches-whole;const denom=16;const numer=Math.round(frac*denom);let fracStr='';if(numer===0)fracStr=whole.toString();else if(numer===denom)fracStr=(whole+1).toString();else{const g=(a,b)=>b?g(b,a%b):a;const d=g(numer,denom);fracStr=(whole?whole+' ':'')+(numer/d)+'/'+(denom/d)}totalMm=Math.round(totalMm*100)/100;if(Math.abs(totalMm-Math.round(totalMm))<1e-9)totalMm=Math.round(totalMm);return totalMm+' ('+fracStr+'") - '+parts.filter(p=>p).join('+').replace(/Tempered\+/g, 'Tempered +')}
-document.getElementById('s-glass1').addEventListener('change',function(){const sel=this.options[this.selectedIndex];document.getElementById('s-size1').textContent=sel&&sel.dataset.size?'('+sel.dataset.size+')':'';updateTemper('s-glass1','s-temper1');calculate();calcSize()});
-document.getElementById('s-glass2').addEventListener('change',function(){onLiteChange('s-','2');const sel=this.options[this.selectedIndex];document.getElementById('s-size2').textContent=sel&&sel.dataset.size?'('+sel.dataset.size+')':'';updateTemper('s-glass2','s-temper2');calcSize()});
-document.getElementById('s-glass3').addEventListener('change',function(){onLiteChange('s-','3');const sel=this.options[this.selectedIndex];document.getElementById('s-size3').textContent=sel&&sel.dataset.size?'('+sel.dataset.size+')':'';updateTemper('s-glass3','s-temper3');calcSize()});
+function refreshSizeLite(layer) {
+  const glass = document.getElementById('s-glass' + layer);
+  const temper = document.getElementById('s-temper' + layer);
+  const keep = temper ? temper.value : 'n/a';
+  alignSelectPair(glass, temper);
+  updateTemper('s-glass' + layer, 's-temper' + layer, keep);
+  const sel = glass.options[glass.selectedIndex];
+  const size = document.getElementById('s-size' + layer);
+  if (size) size.textContent = sel && sel.dataset.size ? '(' + sel.dataset.size + ')' : '';
+}
+document.getElementById('s-glass1').addEventListener('change',function(){refreshSizeLite('1');calculate();calcSize()});
+document.getElementById('s-glass2').addEventListener('change',function(){onLiteChange('s-','2');refreshSizeLite('2');calcSize()});
+document.getElementById('s-glass3').addEventListener('change',function(){onLiteChange('s-','3');refreshSizeLite('3');calcSize()});
 let lastUnit='in';
 function convertLength(value,fromUnit,toUnit){const number=parseFloat(value);if(!number||fromUnit===toUnit)return value;const converted=fromUnit==='in'?number*25.4:number/25.4;return Math.round(converted*10000)/10000}
 function convertQuoteUnits(toUnit){sizeQuoteItems.forEach(item=>{const spec=item.spec;if(!spec)return;const from=spec.unit==='mm'?'mm':'in';if(from===toUnit)return;spec.width=convertLength(spec.width,from,toUnit);spec.height=convertLength(spec.height,from,toUnit);spec.unit=toUnit;const w=parseFloat(spec.width)||0;const h=parseFloat(spec.height)||0;const realSqf=toUnit==='mm'?(w*h)/92903.04:(w*h)/144;const sqf=Math.max(realSqf,Number(window.draftMinimumSqf!=null?window.draftMinimumSqf:window.sizeMinimumSqf)||0);item.sqf=sqf.toFixed(2);item.real_sqf=Number(realSqf.toFixed(2));item.minimum_sqf=Number(window.draftMinimumSqf!=null?window.draftMinimumSqf:window.sizeMinimumSqf)||0;item.size=spec.width+' x '+spec.height+' '+toUnit;const priceSqf=parseFloat(item.priceSqf)||0;const pcs=parseFloat(item.pcs)||1;const pricePc=priceSqf*sqf;item.pricePc=pricePc.toFixed(2);item.total=(pricePc*pcs).toFixed(2)});['width','height'].forEach(id=>{const field=document.getElementById(id);if(field&&field.value)field.value=convertLength(field.value,lastUnit,toUnit)});renderSizeQuoteList()}
 document.getElementById('unit').addEventListener('change',function(){const next=this.value==='mm'?'mm':'in';if(next===lastUnit)return;convertQuoteUnits(next);lastUnit=next;calculate();calcSize()});
 document.getElementById('s-spacer2').addEventListener('change',function(){updateSealant('s-spacer2','s-sealant2');calcSize()});
 document.getElementById('s-spacer1').addEventListener('change',function(){updateSealant('s-spacer1','s-sealant1');calcSize()});
+['s-temper1','s-temper2','s-temper3'].forEach(id => {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('change', function() {
+    const layer = id.replace('s-temper', '');
+    const glass = document.getElementById('s-glass' + layer);
+    if (alignSelectPair(glass, this)) refreshSizeLite(layer);
+  });
+});
 ['s-temper1','s-temper2','s-temper3','s-sealant1','s-sealant2','s-tier','width','height','pieces'].forEach(id=>{const el=document.getElementById(id);if(el)el.addEventListener('change',calcSize)});
 </script>
 <script>
@@ -587,20 +725,20 @@ function editSizeItem(index) {
     field.value = value;
   };
   set('s-glass1', spec.glass1);
-  if (typeof updateTemper === 'function') updateTemper('s-glass1', 's-temper1');
   set('s-temper1', spec.temper1 || 'n/a');
+  if (typeof refreshSizeLite === 'function') refreshSizeLite('1');
   set('s-spacer1', spec.spacer1 || '');
   if (typeof updateSealant === 'function') updateSealant('s-spacer1', 's-sealant1');
   set('s-sealant1', spec.sealant1 || '');
   set('s-glass2', spec.glass2 || 'n/a');
-  if (typeof updateTemper === 'function') updateTemper('s-glass2', 's-temper2');
   set('s-temper2', spec.temper2 || 'n/a');
+  if (typeof refreshSizeLite === 'function') refreshSizeLite('2');
   set('s-spacer2', spec.spacer2 || '');
   if (typeof updateSealant === 'function') updateSealant('s-spacer2', 's-sealant2');
   set('s-sealant2', spec.sealant2 || '');
   set('s-glass3', spec.glass3 || 'n/a');
-  if (typeof updateTemper === 'function') updateTemper('s-glass3', 's-temper3');
   set('s-temper3', spec.temper3 || 'n/a');
+  if (typeof refreshSizeLite === 'function') refreshSizeLite('3');
   set('width', spec.width);
   set('height', spec.height);
   set('pieces', item.pcs || spec.pcs || 1);
@@ -834,7 +972,7 @@ function specEditor(item, index) {
     const glassSource = number === 1 ? 's-glass1' : 's-glass2';
     const glass = spec['glass' + number] || (number === 1 ? '' : 'n/a');
     const temper = spec['temper' + number] === 'yes' ? 'yes' : 'n/a';
-    return '<span class="editor-label">Lite ' + number + '</span><select aria-label="Glass ' + number + '" data-field="glass' + number + '" onchange="onPanelGlass(' + index + ', ' + number + ')">' + catalogOptions(glassSource, glass) + '</select><span class="editor-label">Tempering ' + number + '</span><select aria-label="Tempering ' + number + '" data-field="temper' + number + '"><option value="n/a"' + (temper !== 'yes' ? ' selected' : '') + '>Annealed</option><option value="yes"' + (temper === 'yes' ? ' selected' : '') + '>Tempered</option></select>';
+    return '<span class="editor-label">Lite ' + number + '</span><select aria-label="Glass ' + number + '" data-field="glass' + number + '" onchange="onPanelGlass(' + index + ', ' + number + ')">' + catalogOptions(glassSource, glass) + '</select><span class="editor-label">Tempering ' + number + '</span><select aria-label="Tempering ' + number + '" data-field="temper' + number + '" onchange="onPanelTemper(' + index + ', ' + number + ')"><option value="n/a"' + (temper !== 'yes' ? ' selected' : '') + '>Annealed</option><option value="yes"' + (temper === 'yes' ? ' selected' : '') + '>Tempered</option></select>';
   }
   function gap(number) {
     const spacer = spec['spacer' + number] || '';
@@ -870,11 +1008,21 @@ function clearPanelGap(panel, number) {
   const note = panel.querySelector('[data-sealant-note="' + number + '"]');
   if (note) note.textContent = '';
 }
+function onPanelTemper(index, number) {
+  const panel = document.querySelector('[data-line-editor="' + index + '"]');
+  if (!panel) return;
+  const glass = panel.querySelector('[data-field="glass' + number + '"]');
+  const temper = panel.querySelector('[data-field="temper' + number + '"]');
+  if (typeof alignSelectPair === 'function') alignSelectPair(glass, temper);
+  syncOpenLine(index);
+}
 function onPanelGlass(index, number) {
   const panel = document.querySelector('[data-line-editor="' + index + '"]');
   if (!panel) return;
   const glass = panel.querySelector('[data-field="glass' + number + '"]');
   if (!glass) return;
+  const temper = panel.querySelector('[data-field="temper' + number + '"]');
+  if (typeof alignSelectPair === 'function') alignSelectPair(glass, temper);
   if (liteBlank(glass.value)) {
     if (number === 3) clearPanelGap(panel, 2);
     if (number === 2) {

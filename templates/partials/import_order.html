@@ -390,6 +390,41 @@
       message(error.message, true);
     }
   });
+  document.getElementById('import-lines').addEventListener('change', async (event) => {
+    const row = event.target.closest('tr');
+    if (!row || typeof alignSelectPair !== 'function' || typeof temperPair !== 'function') return;
+    const field = event.target.getAttribute('data-field') || '';
+    if (field.indexOf('glass') !== 0 && field.indexOf('temper') !== 0) return;
+    const pair = temperPair(event.target);
+    if (pair) alignSelectPair(pair.glass, pair.temper);
+    const tierEl = document.getElementById('s-tier') || document.getElementById('tier');
+    const body = {
+      glass1: (row.querySelector('[data-field=glass]') || {}).value || '',
+      glass2: (row.querySelector('[data-field=glass2]') || {}).value || '',
+      glass3: (row.querySelector('[data-field=glass3]') || {}).value || '',
+      temper1: (row.querySelector('[data-field=temper1]') || {}).value || 'n/a',
+      temper2: (row.querySelector('[data-field=temper2]') || {}).value || 'n/a',
+      temper3: (row.querySelector('[data-field=temper3]') || {}).value || 'n/a',
+      spacer1: (row.querySelector('[data-field=spacer]') || {}).value || '',
+      spacer2: (row.querySelector('[data-field=spacer2]') || {}).value || '',
+      tier: tierEl ? tierEl.value : '',
+      fx_rate: (typeof erpRate !== 'undefined') ? erpRate : undefined
+    };
+    if (!body.glass1) return;
+    const width = parseFloat(row.querySelector('[data-field=width]').value) || 0;
+    const height = parseFloat(row.querySelector('[data-field=height]').value) || 0;
+    const qty = parseInt(row.querySelector('[data-field=qty]').value, 10) || 0;
+    if (!width || !height || !qty) return;
+    const res = await fetch('/api/calculate', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok || result.price_sqf == null) return;
+    const sqf = (width * height) / 144;
+    const price = document.createElement('span');
+    const cell = row.querySelector('.import-price');
+    if (!cell) return;
+    const each = Number(result.price_sqf) * sqf * ((typeof currency === 'function' && currency() === 'cad' && typeof erpRate !== 'undefined') ? erpRate : 1);
+    cell.textContent = formatMoney(currency(), each * qty);
+  });
   document.getElementById('import-lines').addEventListener('click', (event) => {
     const button = event.target.closest('[data-remove]');
     if (!button) return;
