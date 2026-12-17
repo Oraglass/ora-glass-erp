@@ -69,7 +69,7 @@ table.orders .col-customer{width:8.2rem}
 table.orders .col-status{width:15rem}
 table.orders .col-pcs{width:3.2rem}
 table.orders .col-sqf{width:3.6rem}
-table.orders .col-invoice{width:5.4rem}
+table.orders .col-invoice{width:6.6rem}
 table.orders .col-approved{width:12rem}
 table.orders .col-tier{width:2.6rem}
 table.orders .col-total{width:6.4rem}
@@ -507,7 +507,10 @@ function listStatus(order) {
 }
 function listInvoice(order) {
   const invoice = shortInvoiceState(order);
-  return badgeLink(order, 'invoice', invoice.state, invoice.text, 'invoice-badge-' + order.id, '', invoice.full);
+  const numbers = (order.qb_numbers || []).filter(Boolean);
+  const text = invoice.state === 'invoiced' && numbers.length ? numbers.join(', ') : invoice.text;
+  const full = numbers.length ? invoice.full + ' · ' + numbers.join(', ') : invoice.full;
+  return badgeLink(order, 'invoice', invoice.state, text, 'invoice-badge-' + order.id, '', full);
 }
 function compactPacific(order) {
   const raw = order.approved_at || '';
