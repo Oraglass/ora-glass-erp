@@ -10975,7 +10975,10 @@ def _park_packing_leftovers(parsed, plan, user, filename, stored, raw, home_id):
     saved, error = update_order(order_id, mutator)
     if error or not saved:
         return None
-    return _saved_packing_view(saved, quiet)
+    import qb_links
+    qb_links.acknowledge_legacy_coverage(saved.get('customer_id'))
+    fresh = next((row for row in load_orders() if row.get('id') == saved.get('id')), saved)
+    return _saved_packing_view(fresh, quiet)
 
 
 def _place_split_packing(parsed, filename, stored, user, assignments=None, payload=None, home_override=None, header=None, replacing=False):
@@ -11384,6 +11387,8 @@ def recompute_packing_allocations(user):
 
     A list that is already split the same way is left alone. Issued invoices
     that still contain legacy glass are returned for a person to review.
+    A leftover order is shown on the QuickBooks invoice already linked to its
+    real order. No line amount is assigned, and rack numbers are not read.
     """
     import packing
     orders = load_orders()
@@ -11441,6 +11446,8 @@ def recompute_packing_allocations(user):
                 })
     drafts, issued = _review_packing_invoices(order_ids)
     made = _promote_packed_orders(user)
+    import qb_links
+    qb_links.acknowledge_legacy_coverage()
     return {
         'corrected': corrected,
         'draft_invoices': drafts,
@@ -14129,7 +14136,13 @@ def _present_invoice(invoice, payments):
     view['project'] = _invoice_project(invoice)
     import qb_links
     linked = []
+    display_only = {
+        row.get('order_id') for row in qb_links.orders_for_invoice(invoice.get('id'))
+        if row.get('display_only')
+    }
     for order in qb_links.linked_orders(invoice.get('id')):
+        if order.get('id') in display_only:
+            continue
         linked.append({
             'id': order.get('id'),
             'number': order.get('number') or str(order.get('id') or ''),

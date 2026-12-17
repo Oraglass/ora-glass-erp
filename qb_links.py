@@ -90,7 +90,7 @@ def _now():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def remember_link(order_id, invoice_id, by, auto=False, amount=None, reason=None):
+def remember_link(order_id, invoice_id, by, auto=False, amount=None, reason=None, display_only=False):
     """Remember one link. A second save of the same pair does nothing new.
 
     When amount or reason is given, the stored line share for this order is updated.
@@ -121,6 +121,8 @@ def remember_link(order_id, invoice_id, by, auto=False, amount=None, reason=None
         entry['amount'] = _money(amount)
     if reason:
         entry['reason'] = reason
+    if display_only:
+        entry['display_only'] = True
     rows.append(entry)
     save_links(rows)
     return True
@@ -652,9 +654,13 @@ def _link_by_lines(invoice):
             'reason': 'Possible double invoice. A QuickBooks line matches this order, and an ERP invoice already exists.',
         })
     if not matched:
+        covered, cover_dirty, covered_text = _mark_legacy_coverage(invoice, stored)
+        dirty = dirty or cover_dirty
+        if covered_text:
+            unmatched = [row for row in unmatched if row.get('description') not in covered_text]
         if dirty:
             save_orders(stored)
-        return [], conflicts, unmatched, possible, confirmations
+        return covered, conflicts, unmatched, possible, confirmations
     before = {
         row.get('order_id'): row.get('amount')
         for row in load_links()
@@ -691,9 +697,173 @@ def _link_by_lines(invoice):
                 'amount': amount,
                 'reason': reason,
             })
+    covered, cover_dirty, covered_text = _mark_legacy_coverage(invoice, stored)
+    dirty = dirty or cover_dirty
+    if covered_text:
+        unmatched = [row for row in unmatched if row.get('description') not in covered_text]
+    linked.extend(covered)
     if dirty:
         save_orders(stored)
     return linked, conflicts, unmatched, possible, confirmations
+
+
+def _source_ids(order):
+    found = []
+    for value in (order or {}).get('leftover_of') or []:
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            continue
+        if number not in found:
+            found.append(number)
+    return found
+
+
+def _legacy_should_show(order, invoice, text, real_orders):
+    """A legacy order displays the invoice, and is not given any of the line amount.
+
+    A leftover does this only when the line is linked to the real order it came
+    from. Rack numbers are ignored. A newer uninvoiced ERP order keeps a new
+    invoice; the older leftover is not added to that invoice.
+    """
+    if not _job_match(order, text):
+        return False
+    focused, needs_choice = _focus_job_orders(real_orders, text, invoice) if real_orders else ([], False)
+    if needs_choice:
+        return False
+    owner_ids = {row.get('id') for row in focused} if real_orders else set()
+    narrowed = bool(real_orders) and owner_ids != {row.get('id') for row in real_orders}
+    if order.get('packing_leftover'):
+        sources = set(_source_ids(order))
+        if not sources:
+            return False
+        linked_here = {
+            row.get('order_id') for row in load_links()
+            if row.get('invoice_id') == invoice.get('id')
+        }
+        if not (sources & linked_here):
+            return False
+        if owner_ids and not (sources & owner_ids):
+            return False
+        return True
+    return not narrowed
+
+
+def _legacy_cover_reason(order, invoice):
+    sources = _source_ids(order)
+    linked_here = {
+        row.get('order_id') for row in load_links()
+        if row.get('invoice_id') == invoice.get('id')
+    }
+    mine = [number for number in sources if number in linked_here]
+    if mine:
+        label = ', '.join(str(number) for number in mine)
+        return (
+            f'This invoice is linked to order {label}. '
+            'This leftover is the same job, so it is shown as invoiced. No amount is assigned here'
+        )
+    return (
+        'This QuickBooks invoice matches this job. '
+        'Legacy orders are shown as invoiced and are not given a share of the line'
+    )
+
+
+def _display_sentence(number, reason):
+    prefix = f'QuickBooks invoice {number} covers this job.' if number else 'A QuickBooks invoice covers this job.'
+    return f'{prefix} {reason} No ERP invoice was created.'
+
+
+def _note_display_only(order, invoice, reason):
+    """Mark the order invoiced for display. The link stores no line amount."""
+    number = str(invoice.get('qbo_doc_number') or invoice.get('number') or '').strip()
+    manual = order.get('qb_manual') if isinstance(order.get('qb_manual'), dict) else None
+    if not manual or not manual.get('at'):
+        order['qb_manual'] = {
+            'at': _now(),
+            'by': 'QuickBooks sync',
+            'numbers': [number] if number else [],
+            'auto': True,
+            'display_only': True,
+        }
+        _note_link(order, _display_sentence(number, reason))
+        return True
+    numbers = [str(value).strip() for value in (manual.get('numbers') or []) if str(value).strip()]
+    if number and number not in numbers:
+        numbers.append(number)
+        manual['numbers'] = numbers
+        _note_link(order, _display_sentence(number, reason))
+        return True
+    return False
+
+
+def _mark_legacy_coverage(invoice, orders):
+    """Show a matching legacy order as invoiced without taking any of the line amount.
+
+    Does not call QuickBooks. Does not read rack numbers from the invoice.
+    """
+    if not manual_invoicing_enabled(invoice.get('customer_id')):
+        return [], False, set()
+    customer_id = invoice.get('customer_id')
+    legacies = []
+    reals = []
+    for order in orders or []:
+        if not isinstance(order, dict) or order.get('customer_id') != customer_id:
+            continue
+        if str(order.get('status') or '') == 'voided':
+            continue
+        if order.get('legacy'):
+            legacies.append(order)
+        else:
+            reals.append(order)
+    if not legacies:
+        return [], False, set()
+    number = str(invoice.get('qbo_doc_number') or invoice.get('number') or '').strip()
+    covered = []
+    covered_text = set()
+    dirty = False
+    for line in _invoice_lines(invoice):
+        text = _line_text(line)
+        if not str(text).strip():
+            continue
+        line_reals = [order for order in reals if _job_match(order, text)]
+        for order in legacies:
+            if not _legacy_should_show(order, invoice, text, line_reals):
+                continue
+            reason = _legacy_cover_reason(order, invoice)
+            created = remember_link(
+                order.get('id'), invoice.get('id'), 'quickbooks', auto=True,
+                reason=reason, display_only=True,
+            )
+            if _note_display_only(order, invoice, reason):
+                dirty = True
+            if created:
+                dirty = True
+                covered.append({
+                    'order_id': order.get('id'),
+                    'project': project_text(order),
+                    'invoice_number': number,
+                    'invoice_id': invoice.get('id'),
+                    'amount': None,
+                    'reason': reason,
+                })
+            covered_text.add(text)
+    return covered, dirty, covered_text
+
+
+def acknowledge_legacy_coverage(customer_id=None):
+    """Apply legacy invoice display to stored QuickBooks invoices. Does not call QuickBooks."""
+    orders = load_orders()
+    dirty = False
+    for invoice in load_invoices():
+        if not _is_qb_invoice(invoice):
+            continue
+        if customer_id and invoice.get('customer_id') != customer_id:
+            continue
+        _covered, changed, _text = _mark_legacy_coverage(invoice, orders)
+        dirty = dirty or changed
+    if dirty:
+        save_orders(orders)
+    return dirty
 
 
 def _link_marked_by_number(invoice):
