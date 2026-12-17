@@ -46,7 +46,7 @@ def _order(order_id, project, **extra):
     save_orders(load_orders() + [row])
 
 
-def _invoice(number, description, amount, qbo_id, memo=MEMO):
+def _invoice(number, description, amount, qbo_id, memo=MEMO, day='2026-12-11'):
     line = {
         'name': 'Insulated Glass Units - USA Origin',
         'description': description,
@@ -58,7 +58,7 @@ def _invoice(number, description, amount, qbo_id, memo=MEMO):
         'imported': True, 'issuer': 'us', 'customer_id': 'open-windows', 'company': 'Open Windows Inc',
         'number': number, 'qbo_doc_number': number, 'qbo_id': qbo_id, 'currency': 'usd',
         'lines': [line], 'items': [line], 'total': 17533.40, 'balance': 17533.40,
-        'voided': False, 'invoice_date': '2026-12-11', 'customer_memo': memo,
+        'voided': False, 'invoice_date': day, 'customer_memo': memo,
     })
 
 
@@ -71,7 +71,8 @@ def test_triple_g_leftover_shows_the_same_invoice_with_no_amount(client, monkeyp
         21, PROJECT, legacy=True, packing_leftover=True, leftover_of=[5], total=0,
         date='2026-12-17', status='approved',
         packing_lists=[{
-            'id': 1, 'current': True, 'number': 'XF261211001', 'rack': '6017', 'racks': ['6017'],
+            'id': 1, 'current': True, 'number': 'XF261211001', 'date': '2026-12-11',
+            'rack': '6017', 'racks': ['6017'],
             'lines': [{'serial': 1, 'qty': 9, 'floor': 'W35/1', 'description': 'double'}],
         }],
     )
@@ -128,11 +129,11 @@ def test_a_newer_erp_order_keeps_the_new_invoice(client, monkeypatch):
     monkeypatch.setattr(quickbooks, 'push_document', lambda *_a, **_k: None)
     _ready(client)
     _order(5, PROJECT, total=11444.14, date='2026-12-01')
-    _order(21, PROJECT, legacy=True, packing_leftover=True, leftover_of=[5], date='2026-12-12')
+    _order(21, PROJECT, legacy=True, packing_leftover=True, leftover_of=[5], date='2026-12-11')
     _invoice('INV-0057', LINE, 12115.48, '57')
     assert client.post('/api/orders/quickbooks-links/recheck', json={'confirm': True}).status_code == 200
     _order(30, PROJECT, total=80, date='2026-12-20', legacy=False)
-    _invoice('INV-0099', LINE, 80, '99', memo='5016')
+    _invoice('INV-0099', LINE, 80, '99', memo='5016', day='2026-12-20')
     again = client.post('/api/orders/quickbooks-links/recheck', json={'confirm': True})
     assert again.status_code == 200, again.get_json()
     assert 'double invoice' not in again.get_json()['report'].lower()
@@ -159,7 +160,7 @@ def test_a_legacy_job_with_no_erp_order_shows_the_matching_invoice(client, monke
     shown = client.get('/api/orders/13').get_json()
     assert shown['invoice_state'] == 'invoiced'
     assert shown['qb_numbers'] == ['INV-8']
-    assert shown['qb_line_amount'] is None
+    assert shown['qb_line_amount'] == 40
     assert shown['qb_conflicts'] == []
 
 

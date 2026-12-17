@@ -11965,6 +11965,8 @@ def _find_legacy_job(customer_id, project):
     for order in load_orders():
         if str(order.get('status') or '').lower() == 'voided':
             continue
+        if order.get('qb_sync_legacy'):
+            continue
         if order.get('legacy') and order.get('customer_id') == customer_id and job_names.relation(customer_id, project, order.get('project')) == 'exact':
             return order
     return None
@@ -12839,6 +12841,8 @@ def duplicate_order_rows():
     for legacy in orders:
         if not legacy.get('legacy') or str(legacy.get('status') or '').lower() == 'voided':
             continue
+        if legacy.get('qb_sync_legacy'):
+            continue
         if legacy.get('packing_leftover'):
             sources = []
             for value in legacy.get('leftover_of') or []:
@@ -12940,6 +12944,8 @@ def merge_legacy_into(legacy_id, target_id, user):
         return None, 'Only a legacy placeholder can be merged.'
     if legacy.get('packing_leftover'):
         return None, 'This order is leftover glass from a packing list. It is not a duplicate and was not merged.'
+    if legacy.get('qb_sync_legacy'):
+        return None, 'This order was created by QuickBooks sync for one invoice line. It is not a duplicate and was not merged.'
     if target.get('legacy'):
         return None, 'Choose the real order, not another placeholder.'
     if legacy.get('customer_id') != target.get('customer_id'):
@@ -13040,6 +13046,7 @@ def list_duplicate_orders():
         'possible': possible,
         'leftovers': leftovers,
         'confirmations': qb_links.replacement_prompts(),
+        'invoice_choices': qb_links.invoice_choice_prompts(),
     })
 
 
@@ -13086,6 +13093,38 @@ def link_replacement_order():
     if error:
         return json_error(error, 400)
     return jsonify(order_for_viewer(saved, user))
+
+
+@app.route('/api/orders/invoice-choice', methods=['POST'])
+@module_required('orders')
+def choose_invoice_for_order():
+    """Remember which QuickBooks invoice belongs to an order. Does not call QuickBooks."""
+    user = current_user()
+    if not can_issue_invoices(user):
+        return json_error('You do not have permission to link a QuickBooks invoice.', 403)
+    data = json_body() or {}
+    if not data.get('confirm'):
+        return json_error('Confirm before choosing this invoice.', 400)
+    decision = data.get('decision')
+    if decision not in {'use', 'skip'}:
+        return json_error('Choose this invoice or say it is not this order.', 400)
+    try:
+        order_id = int(data.get('order_id'))
+        invoice_id = int(data.get('invoice_id'))
+    except (TypeError, ValueError):
+        return json_error('Choose the order and the invoice.', 400)
+    import qb_links
+    prompts = [
+        row for row in qb_links.invoice_choice_prompts()
+        if row.get('order_id') == order_id and any(
+            item.get('invoice_id') == invoice_id for item in row.get('invoices') or []
+        )
+    ]
+    if not prompts:
+        return json_error('That invoice is not one of the choices for this order.', 400)
+    qb_links.remember_invoice_choice(order_id, invoice_id, decision, user)
+    qb_links.recheck_all()
+    return jsonify({'invoice_choices': qb_links.invoice_choice_prompts()})
 
 
 @app.route('/api/orders/job-decisions', methods=['POST'])

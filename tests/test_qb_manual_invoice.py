@@ -494,9 +494,10 @@ def test_triple_g_orders_link_by_job_name_without_packing_lists(client, monkeypa
     assert {row['order_id'] for row in triple} == {5, 6}
     assert round(sum(row['amount'] for row in triple), 2) == line
     assert all('order totals' in row['reason'].lower() for row in triple)
-    samples = [row for row in body['unmatched_lines'] if 'SAMPELS' in row['description']]
-    assert samples
-    assert 'job name' in samples[0]['reason'].lower()
+    samples = [row for row in load_orders() if 'SAMPELS' in str(row.get('project') or '')]
+    assert len(samples) == 1
+    assert samples[0].get('qb_sync_legacy') is True
+    assert samples[0].get('total') == 500
     void_row = next(row for row in body['skipped_orders'] if row['order_id'] == 7)
     assert 'voided' in void_row['reason'].lower()
     assert project in body['report']

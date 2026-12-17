@@ -333,7 +333,7 @@ def test_inv_0057_links_the_real_orders_and_not_the_placeholders(client, monkeyp
     assert 'order totals' in first['qb_split_reason'].lower()
     assert peter['invoice_state'] == 'invoiced'
     assert peter['qb_line_amount'] == 111.79
-    assert placeholder['invoice_state'] == 'invoiced'
+    assert placeholder['invoice_state'] == 'not_invoiced'
     assert placeholder['qb_line_amount'] is None
     assert keith['qb_manual'] is False
     listed = client.get('/api/invoices?customer_id=open-windows&issuer=us').get_json()
