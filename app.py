@@ -9239,7 +9239,10 @@ def replace_order_drawing(order_id, line_id):
 @module_required('orders')
 def get_orders():
     user = current_user()
-    rows = [order_for_viewer(order, user) for order in orders_visible_to(user, load_orders())]
+    from storage import read_cache
+    import qb_links
+    with read_cache(), qb_links.open_books():
+        rows = [order_for_viewer(order, user) for order in orders_visible_to(user, load_orders())]
     return jsonify(filter_order_rows(rows))
 
 
@@ -12854,6 +12857,17 @@ def duplicate_order_rows():
     possible = []
     leftovers = []
     orders = [row for row in load_orders() if isinstance(row, dict)]
+    reals_by_token = {}
+    reals_by_customer = {}
+    for real in orders:
+        if real.get('legacy') or str(real.get('status') or '').lower() == 'voided':
+            continue
+        customer_id = real.get('customer_id')
+        reals_by_customer.setdefault(customer_id, []).append(real)
+        identity = job_names.identity(real.get('project'))
+        tokens = list(identity['codes']) + list(identity['names'])
+        for token in tokens or ['']:
+            reals_by_token.setdefault((customer_id, token), []).append(real)
     for legacy in orders:
         if not legacy.get('legacy') or str(legacy.get('status') or '').lower() == 'voided':
             continue
@@ -12884,12 +12898,26 @@ def duplicate_order_rows():
             continue
         exact = []
         maybe = []
-        for real in orders:
-            if real.get('legacy') or real.get('customer_id') != legacy.get('customer_id'):
+        customer_id = legacy.get('customer_id')
+        identity = job_names.identity(legacy.get('project'))
+        tokens = list(identity['codes']) + list(identity['names'])
+        candidates = []
+        seen_ids = set()
+        selective = False
+        for token in tokens:
+            bucket = reals_by_token.get((customer_id, token), ())
+            if len(bucket) > 12:
                 continue
-            if str(real.get('status') or '').lower() == 'voided':
-                continue
-            level = job_names.relation(legacy.get('customer_id'), legacy.get('project'), real.get('project'))
+            selective = True
+            for real in bucket:
+                if real.get('id') in seen_ids:
+                    continue
+                seen_ids.add(real.get('id'))
+                candidates.append(real)
+        if not selective:
+            candidates = reals_by_customer.get(customer_id, [])
+        for real in candidates:
+            level = job_names.relation(customer_id, legacy.get('project'), real.get('project'))
             if level == 'exact':
                 exact.append(real)
             elif level == 'possible':
@@ -13054,15 +13082,19 @@ def list_duplicate_orders():
     user = current_user()
     if user.get('role') != 'admin':
         return json_error('Only an administrator can review duplicate orders.', 403)
-    pairs, ambiguous, possible, leftovers = duplicate_order_rows()
+    from storage import read_cache
     import qb_links
+    with read_cache(), qb_links.open_books():
+        pairs, ambiguous, possible, leftovers = duplicate_order_rows()
+        confirmations = qb_links.replacement_prompts()
+        invoice_choices = qb_links.invoice_choice_prompts()
     return jsonify({
         'pairs': pairs,
         'ambiguous': ambiguous,
         'possible': possible,
         'leftovers': leftovers,
-        'confirmations': qb_links.replacement_prompts(),
-        'invoice_choices': qb_links.invoice_choice_prompts(),
+        'confirmations': confirmations,
+        'invoice_choices': invoice_choices,
     })
 
 

@@ -98,9 +98,38 @@ def test_recheck_and_the_orders_page_finish_within_a_second(client):
     qb_links.recheck_all()
     elapsed = time.perf_counter() - started
     assert elapsed < 1.0, f'second recheck took {elapsed:.3f}s'
+    from storage import load_invoices, save_invoices
+    invoices = load_invoices()
+    for invoice in invoices:
+        lines = list(invoice.get('lines') or [])
+        while len(lines) < 3:
+            lines.append({'description': lines[0]['description'] if lines else 'Extra', 'qty': 1, 'total': 1})
+        invoice['lines'] = lines
+        invoice['items'] = lines
+    save_invoices(invoices)
+    links = qb_links.load_links()
+    while len(links) < 500:
+        links.append({
+            'order_id': (len(links) % 200) + 1,
+            'invoice_id': (len(links) % len(invoices)) + 1,
+            'auto': True,
+            'amount': 1,
+            'at': '2026-12-11T00:00:00+00:00',
+            'by': 'test',
+        })
+    qb_links.save_links(links)
     assert login(client, 'admin@oraglass.us').status_code == 302
     started = time.perf_counter()
     page = client.get('/orders')
-    assert time.perf_counter() - started < 1.0
+    assert time.perf_counter() - started < 1.0, 'orders page'
     assert page.status_code == 200
     assert b'Production orders' in page.data
+    started = time.perf_counter()
+    listed = client.get('/api/orders')
+    assert time.perf_counter() - started < 1.0, f'/api/orders took {time.perf_counter() - started:.3f}s'
+    assert listed.status_code == 200
+    assert len(listed.get_json()) >= 200
+    started = time.perf_counter()
+    duplicates = client.get('/api/orders/duplicates')
+    assert time.perf_counter() - started < 1.0, f'/api/orders/duplicates took {time.perf_counter() - started:.3f}s'
+    assert duplicates.status_code == 200
