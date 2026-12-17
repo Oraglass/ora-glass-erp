@@ -2084,6 +2084,16 @@ def quote_template_context(user):
     locked_id = choices[0][0] if locked and choices else effective
     glass, spacers, sealants = _live_materials()
     from quoting import temper_switch_map
+    import quickbooks
+    with quickbooks.connection_scope('ca'):
+        tax_settings = quickbooks.load_settings()
+    tax_choices = {
+        str(row.get('id')): row.get('name') or ''
+        for row in (tax_settings.get('tax_code_choices') or [])
+        if isinstance(row, dict)
+    }
+    tax_exempt_code = str(tax_settings.get('tax_exempt_code') or '').strip()
+    own = customers.get(user.get('customer_id') or '') or {}
     return {
         'glass': glass,
         'spacers': spacers,
@@ -2103,9 +2113,10 @@ def quote_template_context(user):
         'show_fx_rate': user.get('role') != 'customer',
         'tax_rates': __import__('tax_numbers').TAX_RATES,
         'own_tax': {
-            'province': (customers.get(user.get('customer_id') or '') or {}).get('province') or '',
-            'pst_number': (customers.get(user.get('customer_id') or '') or {}).get('pst_number') or '',
-            'qst_number': (customers.get(user.get('customer_id') or '') or {}).get('qst_number') or '',
+            'province': own.get('province') or '',
+            'pst_number': own.get('pst_number') or '',
+            'qst_number': own.get('qst_number') or '',
+            'tax_regime': quickbooks.configured_tax_regime(own, tax_settings, tax_choices, tax_exempt_code),
         } if user.get('role') == 'customer' else None,
         'company_discount_percent': _percent((customers.get(user.get('customer_id') or '') or {}).get('additional_discount_percent')) if user.get('role') == 'customer' else 0,
         'company_minimum_sqf': _effective_minimum(customers.get(user.get('customer_id') or '')) if user.get('role') == 'customer' else 0,
@@ -2122,6 +2133,7 @@ def quote_template_context(user):
                 'province': (customer or {}).get('province') or '',
                 'pst_number': (customer or {}).get('pst_number') or '',
                 'qst_number': (customer or {}).get('qst_number') or '',
+                'tax_regime': quickbooks.configured_tax_regime(customer, tax_settings, tax_choices, tax_exempt_code),
             }
             for customer_id, customer in sorted(customers.items(), key=lambda item: ((item[1] or {}).get('name') or '').lower())
         ] if user.get('role') != 'customer' else [],
@@ -4869,7 +4881,8 @@ def _canada_tax_fields(customer, ship_province=None, issuer=None):
         return {}
     province = _ship_province(ship_province, customer)
     code, _warning, label = quickbooks.resolve_canada_tax(customer, province)
-    return {'ship_province': province, 'qbo_tax_code': code, 'tax_label': label}
+    regime = quickbooks.configured_tax_regime(customer, ship_province=province)
+    return {'ship_province': province, 'qbo_tax_code': code, 'tax_label': label, 'tax_regime': regime}
 
 
 def _tax_number_snapshot(customer):
@@ -4895,6 +4908,7 @@ def _apply_canada_tax(document, customer, ship_province=None, rates=None):
     lines = tax_numbers.tax_breakdown(
         document.get('ship_province'), pretax,
         document.get('pst_number'), document.get('qst_number'), rates=rates,
+        regime=document.get('tax_regime') or None,
     )
     document['tax_lines'] = lines
     document['tax_total'] = tax_numbers.tax_total(lines)
@@ -4939,9 +4953,11 @@ def _with_quote_tax(quote):
         row['qst_number'] = snapshot['qst_number']
         row['seller_gst_number'] = tax_numbers.seller_gst_number()
         row['show_seller_gst'] = True
+        row['tax_regime'] = tax.get('tax_regime') or ''
         row['tax_lines'] = tax_numbers.tax_breakdown(
             row.get('ship_province'), _quote_pretax(row),
             snapshot['pst_number'], snapshot['qst_number'],
+            regime=tax.get('tax_regime') or None,
         )
         row['tax_total'] = tax_numbers.tax_total(row['tax_lines'])
     return row
@@ -7490,6 +7506,7 @@ def _retotal_order(order):
     tax_lines = tax_numbers.tax_breakdown(
         order.get('ship_province') or '', summary['total'],
         order.get('pst_number') or '', order.get('qst_number') or '',
+        regime=order.get('tax_regime') or None,
     )
     tax_due = tax_numbers.tax_total(tax_lines)
     order['igu_subtotal'] = summary['igu_subtotal']
@@ -9147,6 +9164,7 @@ def convert_quote_to_order(quote_id):
     tax_lines = tax_numbers.tax_breakdown(
         tax.get('ship_province') or ship, commercial['total'],
         snapshot['pst_number'], snapshot['qst_number'],
+        regime=tax.get('tax_regime') or None,
     )
     tax_due = tax_numbers.tax_total(tax_lines)
     amount_due = round(commercial['total'] + tax_due, 2)
@@ -9191,6 +9209,7 @@ def convert_quote_to_order(quote_id):
         'ship_province': tax.get('ship_province') or ship,
         'qbo_tax_code': tax.get('qbo_tax_code') or '',
         'tax_label': tax.get('tax_label') or '',
+        'tax_regime': tax.get('tax_regime') or '',
         'pst_number': snapshot['pst_number'],
         'qst_number': snapshot['qst_number'],
         'seller_gst_number': tax_numbers.seller_gst_number() if tax else '',
@@ -9629,6 +9648,7 @@ def _retax_snapshot(order):
         return order
     lines = tax_numbers.tax_breakdown(
         order.get('ship_province'), pretax, order.get('pst_number'), order.get('qst_number'),
+        regime=order.get('tax_regime') or None,
     )
     order['tax_lines'] = lines
     order['tax_total'] = tax_numbers.tax_total(lines)

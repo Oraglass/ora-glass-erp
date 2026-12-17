@@ -49,10 +49,39 @@ def normalize(value):
     return re.sub(r'\s+', ' ', str(value or '').replace('\xa0', ' ')).strip()
 
 
-def rate_schedule(province, pst_number='', qst_number=''):
-    """Name and percent for each tax that applies. Empty when the province is not Canadian."""
+def regime_from_label(label):
+    """How a QuickBooks tax-code name should be charged.
+
+    ``gst`` is GST 5% only. ``both`` keeps the provincial tax. ``exempt`` charges nothing.
+    An empty result means the name does not say, so the ship-to rules still apply.
+    """
+    text = str(label or '').strip()
+    folded = re.sub(r'[^a-z0-9]', '', text.casefold())
+    if not folded:
+        return ''
+    if folded in {'export', 'exempt', 'non', 'outofscope', 'zerorated', 'notax', 'zero'} or folded.startswith('export'):
+        return 'exempt'
+    if re.search(r'gst\s*only', text, re.IGNORECASE) or folded in {'gst', 'gstonly'}:
+        return 'gst'
+    if 'pst' in folded or 'qst' in folded or 'rst' in folded:
+        return 'both'
+    return ''
+
+
+def rate_schedule(province, pst_number='', qst_number='', regime=None):
+    """Name and percent for each tax that applies. Empty when the province is not Canadian.
+
+    A customer's QuickBooks tax code can force GST only, the full provincial tax, or no tax.
+    Without that, a saved PST or QST number still drops the provincial tax.
+    """
+    if regime == 'exempt':
+        return []
+    if regime == 'gst':
+        return [{'name': 'GST', 'rate': '5'}]
     code = str(province or '').strip().upper()
     rows = list(TAX_RATES.get(code) or ())
+    if regime == 'both':
+        return [{'name': name, 'rate': rate} for name, rate in rows]
     if code in PST_PROVINCES and saved_number(pst_number):
         rows = [row for row in rows if row[0] == 'GST']
     if code == 'QC' and saved_number(qst_number):
@@ -69,9 +98,14 @@ def tax_amount(taxable, rate):
     return float(amount)
 
 
-def tax_breakdown(province, taxable, pst_number='', qst_number='', rates=None):
+def tax_breakdown(province, taxable, pst_number='', qst_number='', rates=None, regime=None):
     """Dollar lines for a pretax total. A stored rate list freezes the regime."""
-    chosen = rates if rates is not None else rate_schedule(province, pst_number, qst_number)
+    if regime == 'exempt':
+        return []
+    if rates is not None and not regime:
+        chosen = rates
+    else:
+        chosen = rate_schedule(province, pst_number, qst_number, regime)
     lines = []
     for row in chosen or []:
         name = str(row.get('name') or '')

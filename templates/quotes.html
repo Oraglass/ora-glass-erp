@@ -88,7 +88,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#f5f5f5}
 {% if currency_locked %}<p class="note" id="currency-lock">Currency is {{ locked_currency|upper }} for this company.</p>{% else %}
 <div class="form-group" style="max-width:360px;margin:0 0 12px">
 <label for="quote-customer">Customer</label>
-<select id="quote-customer" aria-label="Customer"><option value="">No customer yet</option>{% for company in import_companies %}<option value="{{ company.id }}" data-currency="{{ company.currency }}" data-discount="{{ company.discount_percent }}" data-minimum="{{ company.minimum_sqf }}" data-province="{{ company.province }}" data-pst="{{ company.pst_number }}" data-qst="{{ company.qst_number }}">{{ company.name }}</option>{% endfor %}</select>
+<select id="quote-customer" aria-label="Customer"><option value="">No customer yet</option>{% for company in import_companies %}<option value="{{ company.id }}" data-currency="{{ company.currency }}" data-discount="{{ company.discount_percent }}" data-minimum="{{ company.minimum_sqf }}" data-province="{{ company.province }}" data-pst="{{ company.pst_number }}" data-qst="{{ company.qst_number }}" data-tax="{{ company.tax_regime }}">{{ company.name }}</option>{% endfor %}</select>
 <p id="quote-customer-error" class="import-error" hidden></p>
 <p class="note">Currency follows the customer. USD and CAD can be changed only while no customer is selected.</p>
 <p id="currency-lock-note" hidden style="margin:8px 0 0;color:#9a3412;font-weight:600"></p>
@@ -625,6 +625,10 @@ renderQuoteList = function () {
     return '<tr><td class="col-line">' + quoteEsc(number) + '</td>' + nameCell(item.name) + floorCell(item, i, 'sqf') + '<td class="col-size">' + shownQuoteSize(item) + '</td><td class="col-qty">' + quoteEsc(item.pcs || '-') + '</td><td class="col-price">' + quoteEsc(String(item.currency || '').toUpperCase()) + ' $' + quoteEsc(formatAmount(item.price)) + '</td>' + lineActions(i, 'sqf') + '</tr>' + remarkRow(remark, i) + panel;
   }).join('');
   document.getElementById('quote-list').style.display = quoteItems.length ? 'block' : 'none';
+  if (!(sizeQuoteItems || []).length && typeof showQuoteTaxLines === 'function') {
+    const taxBase = quoteItems.reduce((sum, item) => sum + Number(item.price || item.total || 0), 0);
+    showQuoteTaxLines(previewTaxLines(taxBase));
+  }
   document.querySelectorAll('[data-show-remarks]').forEach(box => { box.checked = showRemarks; });
 };
 function remarkRow(remark) {
@@ -676,16 +680,22 @@ function previewTaxLines(base) {
     const pick = document.getElementById('quote-customer');
     const option = pick && pick.selectedOptions && pick.selectedOptions[0];
     if (!option || !option.value) return null;
-    return {province: option.getAttribute('data-province') || '', pst_number: option.getAttribute('data-pst') || '', qst_number: option.getAttribute('data-qst') || ''};
+    return {province: option.getAttribute('data-province') || '', pst_number: option.getAttribute('data-pst') || '', qst_number: option.getAttribute('data-qst') || '', tax_regime: option.getAttribute('data-tax') || ''};
   })();
   if (!profile) return [];
+  const regime = String(profile.tax_regime || '');
+  if (regime === 'exempt') return [];
   let rows = TAX_RATES[String(profile.province || '').toUpperCase()] || [];
-  const saved = value => String(value || '').trim().length >= 5 && /\d/.test(String(value));
-  if (['BC', 'SK', 'MB'].indexOf(String(profile.province || '').toUpperCase()) >= 0 && saved(profile.pst_number)) {
-    rows = rows.filter(row => row[0] === 'GST');
-  }
-  if (String(profile.province || '').toUpperCase() === 'QC' && saved(profile.qst_number)) {
-    rows = rows.filter(row => row[0] === 'GST');
+  if (regime === 'gst') {
+    rows = [['GST', '5']];
+  } else if (regime !== 'both') {
+    const saved = value => String(value || '').trim().length >= 5 && /\d/.test(String(value));
+    if (['BC', 'SK', 'MB'].indexOf(String(profile.province || '').toUpperCase()) >= 0 && saved(profile.pst_number)) {
+      rows = rows.filter(row => row[0] === 'GST');
+    }
+    if (String(profile.province || '').toUpperCase() === 'QC' && saved(profile.qst_number)) {
+      rows = rows.filter(row => row[0] === 'GST');
+    }
   }
   return rows.map(row => {
     const amount = Math.round((Number(base) * Number(row[1]) / 100) * 100 + 1e-8) / 100;
