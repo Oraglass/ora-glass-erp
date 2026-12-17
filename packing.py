@@ -1042,18 +1042,19 @@ def orders_for_customer(customer_id, orders):
     return rows
 
 
-def candidate_orders(parsed, orders):
-    """Orders whose customer and project agree. PO is checked only when both sides have one."""
-    project = _fold_code((parsed or {}).get('project') or (parsed or {}).get('job'))
+def _job_level_orders(parsed, orders, level):
+    """Orders at one match level. level is 'exact' or 'possible'."""
+    import job_names
+    project = (parsed or {}).get('project') or (parsed or {}).get('job')
     customer = _fold_name((parsed or {}).get('customer'))
     po = _fold_code((parsed or {}).get('po'))
-    if not project:
+    if not str(project or '').strip():
         return []
     hits = []
     for order in orders or []:
         if str(order.get('status') or '').lower() == 'voided':
             continue
-        if _fold_code(order.get('project')) != project:
+        if job_names.relation(order.get('customer_id'), project, order.get('project')) != level:
             continue
         if customer and not _names_match((parsed or {}).get('customer'), order.get('company')):
             continue
@@ -1061,7 +1062,23 @@ def candidate_orders(parsed, orders):
         if po and order_po and po != order_po:
             continue
         hits.append(order)
-    return hits
+    real = [order for order in hits if not order.get('legacy')]
+    return real or hits
+
+
+def candidate_orders(parsed, orders):
+    """Orders whose job code and name words all agree.
+
+    Word order, case, and punctuation do not matter, and a numeric .0 is ignored.
+    An extra word such as HH is not an automatic match. A real ERP order wins
+    over a legacy placeholder. PO is checked only when both sides have one.
+    """
+    return _job_level_orders(parsed, orders, 'exact')
+
+
+def possible_orders(parsed, orders):
+    """Orders that share the job code but not every name word. Nothing is saved."""
+    return _job_level_orders(parsed, orders, 'possible')
 
 
 def _legacy_catalog(order):

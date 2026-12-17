@@ -181,6 +181,13 @@ details.section > summary h3{display:inline}
 <p class="note" id="stale-packed-alert" style="background:#fff6f7;border:1px solid #f0c9d0;color:#9f1830;border-radius:8px;padding:12px"><a href="/dashboard#stale-packed-orders">{{ stale_packed_count }} packed {{ 'order has' if stale_packed_count == 1 else 'orders have' }} been packed for more than {{ stale_packed_days }} days and {{ 'is' if stale_packed_count == 1 else 'are' }} not shipped or delivered.</a> No email is sent.</p>
 {% endif %}
 {% if staff_view %}<div id="qb-pending"></div>{% endif %}
+{% if is_admin %}
+<details class="pack-card" id="duplicate-orders" open>
+<summary>Review duplicate orders</summary>
+<p class="note">Names that are the same job in a different order are ready to merge. An extra word, such as HH, is only a possible match until you confirm. Different order is remembered. QuickBooks is not changed.</p>
+<div id="duplicate-review"><p class="note">Loading duplicate orders...</p></div>
+</details>
+{% endif %}
 {% if note %}<p class="note">{{ note }}</p>{% endif %}
 <p class="note" id="price-note"></p>
 <div class="filters">
@@ -1107,7 +1114,7 @@ function renderDetail(order) {
   const conflictNote = (order.qb_conflicts || []).map(row => '<p class="note" id="qb-double">' + esc(row.reason || 'Possible double invoice.') + (row.number ? ' ' + esc(row.number) + '.' : '') + '</p>').join('');
   const recheckButton = CAN_ISSUE ? '<p><button type="button" class="btn secondary" id="recheck-qb">Re-check QB links</button></p>' : '';
   const qbNote = conflictNote + (order.qb_manual
-    ? '<p class="note" id="qb-marked">Marked invoiced in QuickBooks' + (order.qb_marked_at_label ? ' on ' + esc(order.qb_marked_at_label) : '') + (order.qb_marked_by ? ' by ' + esc(order.qb_marked_by) : '') + (order.qb_numbers && order.qb_numbers.length ? '. Number ' + esc(order.qb_numbers.join(', ')) : '') + (order.qb_line_amount == null ? '' : '. This order on the invoice: ' + esc(order.qb_line_amount)) + '.</p>'
+    ? '<p class="note" id="qb-marked">Marked invoiced in QuickBooks' + (order.qb_marked_at_label ? ' on ' + esc(order.qb_marked_at_label) : '') + (order.qb_marked_by ? ' by ' + esc(order.qb_marked_by) : '') + (order.qb_numbers && order.qb_numbers.length ? '. Number ' + esc(order.qb_numbers.join(', ')) : '') + (order.qb_line_amount == null ? '' : '. This order on the invoice: ' + esc(order.qb_line_amount)) + (order.qb_split_reason ? '. ' + esc(order.qb_split_reason) : '') + '.</p>'
       + (order.qb_pending ? '<p class="note" id="qb-pending-note">Pending QB link. The invoice has not been matched yet.</p>' : '')
       + (qbRows ? '<table id="qb-linked"><thead><tr><th>QB invoice</th><th>Date</th><th class="num">This order</th><th class="num">Balance</th><th>Status</th><th>Memo</th></tr></thead><tbody>' + qbRows + '</tbody></table>' : '')
       + (order.can_unmark_qb ? '' : '')
@@ -1764,8 +1771,10 @@ function renderPackingReview(payload) {
     const choices = '<option value="">Choose an order</option><option value="legacy">Not an ERP order (made before the ERP)</option>' + orders.map(order => '<option value="' + esc(order.id) + '" data-customer="' + esc(order.customer_id) + '"' + (row.customer_locked ? '' : ' hidden') + '>' + esc(order.id) + ' ' + esc(order.company) + ' / ' + esc(order.project) + '</option>').join('');
     const customers = (row.customers || []).map(customer => '<option value="' + esc(customer.id) + '">' + esc(customer.name) + '</option>').join('');
     const customerPick = row.customer_locked ? '' : '<select data-customer="' + esc(row.id) + '" aria-label="Customer for ' + esc(row.filename || 'packing list') + '"><option value="">Choose a customer</option>' + customers + '</select>';
+    const possible = row.reason === 'possible' ? (row.candidates || []).map(order => '<div class="pack-match" id="possible-pack-' + esc(row.id) + '-' + esc(order.id) + '"><p><strong>Possible match, confirm?</strong></p><p>Packing list ' + esc(row.project || row.filename || '') + ' and Order ' + esc(order.id) + ' ' + esc(order.project) + '</p><p><button type="button" class="btn small" data-job-decision="same" data-inbox="' + esc(row.id) + '" data-order="' + esc(order.id) + '" data-customer="' + esc(row.customer_id || order.customer_id) + '" data-left="' + esc(row.project) + '" data-right="' + esc(order.project) + '">Same job, link/merge</button> <button type="button" class="btn small secondary" data-job-decision="different" data-inbox="' + esc(row.id) + '" data-order="' + esc(order.id) + '" data-customer="' + esc(row.customer_id || order.customer_id) + '" data-left="' + esc(row.project) + '" data-right="' + esc(order.project) + '">Different order</button></p></div>').join('') : '';
     return '<div class="pack-match"><p class="pack-file"><strong>' + esc(row.filename || 'Packing list') + '</strong></p>'
       + (row.message ? '<p class="note warn">' + esc(row.message) + '</p>' : '')
+      + possible
       + '<div class="pack-controls">' + customerPick
       + '<select data-inbox="' + esc(row.id) + '" aria-label="Order for ' + esc(row.filename || 'packing list') + '">' + (choices || '<option value="">Choose an order</option>') + '</select>'
       + '<button type="button" class="btn small" data-assign="' + esc(row.id) + '">Save on this order</button></div></div>';
@@ -1857,25 +1866,35 @@ document.addEventListener('click', event => {
   const undo = event.target.closest('[data-unmark-qb]');
   if (undo) unmarkQb(undo.getAttribute('data-unmark-qb'));
 });
+function showRecheckResult(text) {
+  let note = document.getElementById('qb-recheck-result');
+  if (!note) {
+    note = document.createElement('p');
+    note.id = 'qb-recheck-result';
+    note.className = 'note';
+    const anchor = document.getElementById('recheck-qb') || document.getElementById('recheck-qb-list');
+    const box = document.getElementById('qb-pending');
+    if (anchor && anchor.parentNode) anchor.parentNode.insertAdjacentElement('afterend', note);
+    else if (box) box.appendChild(note);
+    else return;
+  }
+  note.textContent = text;
+}
 async function recheckQb(onDetail) {
-  if (!window.confirm('Check synced QuickBooks invoices and link orders whose job or packing list is on a line? Nothing is written to QuickBooks.')) return;
+  if (!window.confirm('Check synced QuickBooks invoices and link every order whose job name is on a line? Packing lists are optional. Nothing is written to QuickBooks.')) return;
   const res = await fetch('/api/orders/quickbooks-links/recheck', {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({confirm: true})
   });
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) { alert(payload.error || 'Could not check QuickBooks links'); return; }
-  const linked = payload.linked || [];
-  const conflicts = payload.conflicts || [];
-  const summary = linked.length
-    ? 'Linked ' + linked.map(row => (row.project || row.order_id) + (row.amount == null ? '' : ' $' + row.amount)).join(', ') + '.'
-    : 'No new QuickBooks links.';
-  const warning = conflicts.length ? ' Possible double invoice: ' + conflicts.map(row => row.project || row.order_id).join(', ') + '.' : '';
+  const report = payload.report || 'No QuickBooks links.';
   if (onDetail && document.getElementById('order-detail')) {
     const detail = await fetch('/api/orders/' + FOCUS);
     if (detail.ok) renderDetail(await detail.json());
   }
-  alert(summary + warning);
-  if (!onDetail) load();
+  if (!onDetail) await load();
+  showRecheckResult(report);
+  alert(report);
 }
 async function loadQbPending(orders) {
   const box = document.getElementById('qb-pending');
@@ -2147,6 +2166,8 @@ if (packingForm) {
       load();
       return;
     }
+    const decision = event.target.closest('[data-job-decision]');
+    if (decision) { decideJob(decision); return; }
     const button = event.target.closest('[data-assign]');
     if (!button) return;
     const inboxId = button.getAttribute('data-assign');
@@ -2277,7 +2298,91 @@ if (initialStatus) {
   const statusSelect = document.getElementById('order-status');
   if (statusSelect) statusSelect.value = initialStatus;
 }
-loadCustomers().then(load);
+function duplicateMoveText(row) {
+  const lists = (row.packing_lists || []).join(', ') || 'none';
+  const racks = (row.racks || []).join(', ') || 'none';
+  const qb = row.qb_invoiced ? ('Invoiced in QuickBooks' + (row.qb_numbers && row.qb_numbers.length ? ' ' + row.qb_numbers.join(', ') : '')) : 'Not invoiced in QuickBooks';
+  return 'Moves packing lists ' + lists + ', packed qty ' + (row.packed_qty || 0) + ', racks ' + racks + '. ' + qb + '.';
+}
+async function loadDuplicates() {
+  const box = document.getElementById('duplicate-review');
+  if (!box) return;
+  const res = await fetch('/api/orders/duplicates');
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) { box.innerHTML = '<p class="note">' + esc(payload.error || 'Could not load duplicate orders') + '</p>'; return; }
+  const pairs = payload.pairs || [];
+  const ambiguous = payload.ambiguous || [];
+  const possible = payload.possible || [];
+  let html = '';
+  if (!pairs.length && !ambiguous.length && !possible.length) {
+    box.innerHTML = '<p class="note" id="duplicate-empty">No legacy order matches a real order.</p>';
+    return;
+  }
+  if (pairs.length) {
+    html += '<p><button type="button" class="btn" id="merge-all-duplicates">Merge all shown</button></p>';
+    html += pairs.map(row => '<div class="pack-match" id="duplicate-' + esc(row.legacy_id) + '"><p><strong>Order ' + esc(row.legacy_id) + '</strong> ' + esc(row.legacy_project) + ' <span class="badge">Legacy</span> → <strong>Order ' + esc(row.order_id) + '</strong> ' + esc(row.project) + ' (' + esc(row.order_status) + ')</p><p class="note">' + esc(duplicateMoveText(row)) + ' ' + esc(row.reason || '') + '</p><p><button type="button" class="btn secondary" data-merge-legacy="' + esc(row.legacy_id) + '" data-merge-order="' + esc(row.order_id) + '">Merge into order ' + esc(row.order_id) + '</button></p></div>').join('');
+  }
+  html += possible.map(row => {
+    const left = row.kind === 'quickbooks' ? (row.invoice_number + ' ' + (row.description || '')) : ('Order ' + row.legacy_id + ' ' + (row.legacy_project || ''));
+    const right = 'Order ' + row.order_id + ' ' + (row.project || '');
+    return '<div class="pack-match" id="possible-' + esc(row.kind || 'order') + '-' + esc(row.order_id) + '-' + esc(row.legacy_id || row.invoice_id) + '"><p><strong>Possible match, confirm?</strong></p><p>' + esc(left) + ' and ' + esc(right) + '</p><p><button type="button" class="btn" data-job-decision="same" data-customer="' + esc(row.customer_id) + '" data-left="' + esc(row.kind === 'quickbooks' ? row.description : row.legacy_project) + '" data-right="' + esc(row.project) + '" data-order="' + esc(row.order_id) + '"' + (row.legacy_id ? ' data-legacy="' + esc(row.legacy_id) + '"' : '') + (row.invoice_id ? ' data-invoice="' + esc(row.invoice_id) + '"' : '') + '>Same job, link/merge</button> <button type="button" class="btn secondary" data-job-decision="different" data-customer="' + esc(row.customer_id) + '" data-left="' + esc(row.kind === 'quickbooks' ? row.description : row.legacy_project) + '" data-right="' + esc(row.project) + '" data-order="' + esc(row.order_id) + '"' + (row.legacy_id ? ' data-legacy="' + esc(row.legacy_id) + '"' : '') + (row.invoice_id ? ' data-invoice="' + esc(row.invoice_id) + '"' : '') + '>Different order</button></p></div>';
+  }).join('');
+  if (ambiguous.length) {
+    html += ambiguous.map(row => '<div class="pack-match" id="duplicate-ambiguous-' + esc(row.legacy_id) + '"><p><strong>Order ' + esc(row.legacy_id) + '</strong> ' + esc(row.legacy_project) + '</p><p class="note">' + esc(row.reason) + ' ' + (row.matches || []).map(item => 'Order ' + item.order_id + ' ' + (item.project || '')).join('; ') + '</p></div>').join('');
+  }
+  box.innerHTML = html;
+  const all = document.getElementById('merge-all-duplicates');
+  if (all) all.addEventListener('click', () => mergeDuplicates(null));
+  box.querySelectorAll('[data-merge-legacy]').forEach(button => {
+    button.addEventListener('click', () => mergeDuplicates(button));
+  });
+  box.querySelectorAll('[data-job-decision]').forEach(button => {
+    button.addEventListener('click', () => decideJob(button));
+  });
+}
+async function decideJob(button) {
+  const decision = button.getAttribute('data-job-decision');
+  const message = decision === 'same'
+    ? 'Treat these as the same job and link or merge them? Nothing is written to QuickBooks.'
+    : 'Remember these as different orders and do not ask again?';
+  if (!window.confirm(message)) return;
+  const body = {
+    confirm: true,
+    decision: decision,
+    customer_id: button.getAttribute('data-customer') || '',
+    left: button.getAttribute('data-left') || '',
+    right: button.getAttribute('data-right') || '',
+  };
+  ['order', 'legacy', 'invoice', 'inbox'].forEach(key => {
+    const value = button.getAttribute('data-' + key);
+    if (value) body[key === 'order' ? 'order_id' : key === 'legacy' ? 'legacy_id' : key === 'invoice' ? 'invoice_id' : 'inbox_id'] = Number(value);
+  });
+  const res = await fetch('/api/orders/job-decisions', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) { alert(payload.error || 'Could not save that answer'); return; }
+  await loadDuplicates();
+  if (typeof loadPacking === 'function') loadPacking();
+  if (typeof load === 'function') load();
+}
+async function mergeDuplicates(button) {
+  const all = !button;
+  const message = all
+    ? 'Merge every listed placeholder into its real order and void the placeholders? Nothing is written to QuickBooks.'
+    : 'Merge order ' + button.getAttribute('data-merge-legacy') + ' into order ' + button.getAttribute('data-merge-order') + ' and void the placeholder? Nothing is written to QuickBooks.';
+  if (!window.confirm(message)) return;
+  const url = all ? '/api/orders/duplicates/merge-all' : '/api/orders/duplicates/merge';
+  const body = all
+    ? {confirm: true}
+    : {confirm: true, legacy_id: Number(button.getAttribute('data-merge-legacy')), order_id: Number(button.getAttribute('data-merge-order'))};
+  const res = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) { alert(payload.error || 'Could not merge the duplicate order'); return; }
+  await loadDuplicates();
+  if (typeof load === 'function') load();
+}
+loadCustomers().then(() => { load(); loadDuplicates(); });
 </script>
 {% if staff_view %}
 <script>
