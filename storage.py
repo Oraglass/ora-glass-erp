@@ -25,6 +25,46 @@ TIER_ORDER = ('T1', 'T2', 'T3', 'T4', 'T5')
 
 _locks = {}
 _locks_guard = threading.Lock()
+_reads = threading.local()
+
+
+def _cached(key, loader):
+    """Return one read of a JSON file for the rest of this request."""
+    if not getattr(_reads, 'on', False):
+        return loader()
+    data = _reads.data
+    if key not in data:
+        data[key] = loader()
+    return data[key]
+
+
+def _store_cached(key, value):
+    if getattr(_reads, 'on', False) and _reads.data is not None:
+        _reads.data[key] = value
+
+
+class read_cache:
+    """Hold orders, invoices, payments, quotes, customers, and racks in memory.
+
+    Nested uses share the same copies. A save replaces the cached copy so the
+    rest of the request sees it without reading the file again.
+    """
+
+    def __enter__(self):
+        if getattr(_reads, 'on', False):
+            self._outer = True
+            return self
+        self._outer = False
+        _reads.on = True
+        _reads.data = {}
+        return self
+
+    def __exit__(self, *_args):
+        if self._outer:
+            return False
+        _reads.on = False
+        _reads.data = None
+        return False
 
 
 def pricing_settings_path():
@@ -308,6 +348,12 @@ def _correct_quote_clocks(quotes):
 
 
 def load_quotes(legacy_dir=None):
+    if legacy_dir is not None:
+        return _read_quotes(legacy_dir)
+    return _cached('quotes', lambda: _read_quotes(None))
+
+
+def _read_quotes(legacy_dir=None):
     path = quotes_path()
     with lock_for(path):
         if os.path.exists(path):
@@ -332,6 +378,7 @@ def save_quotes(quotes):
     path = quotes_path()
     with lock_for(path):
         atomic_write_json(path, quotes)
+    _store_cached('quotes', quotes)
 
 
 def replace_quote(quote_id, quote):
@@ -370,6 +417,10 @@ def save_damage_reports(rows):
 
 
 def load_racks():
+    return _cached('racks', _read_racks)
+
+
+def _read_racks():
     path = racks_path()
     with lock_for(path):
         data = read_json(path, {})
@@ -382,9 +433,10 @@ def save_racks(racks):
     path = racks_path()
     with lock_for(path):
         atomic_write_json(path, racks)
+    _store_cached('racks', racks)
 
 
-def load_orders():
+def _read_orders():
     path = orders_path()
     with lock_for(path):
         data = read_json(path, [])
@@ -393,12 +445,17 @@ def load_orders():
     return [row for row in data if isinstance(row, dict)]
 
 
+def load_orders():
+    return _cached('orders', _read_orders)
+
+
 def save_orders(orders):
     if not isinstance(orders, list):
         raise TypeError('orders must be a list')
     path = orders_path()
     with lock_for(path):
         atomic_write_json(path, orders)
+    _store_cached('orders', orders)
 
 
 def append_order(order):
@@ -556,6 +613,10 @@ def invoices_path():
 
 
 def load_invoices():
+    return _cached('invoices', _read_invoices)
+
+
+def _read_invoices():
     path = invoices_path()
     with lock_for(path):
         data = read_json(path, [])
@@ -601,6 +662,7 @@ def save_invoices(invoices):
     path = invoices_path()
     with lock_for(path):
         atomic_write_json(path, invoices)
+    _store_cached('invoices', invoices)
 
 
 def payments_path():
@@ -611,6 +673,10 @@ def payments_path():
 
 
 def load_payments():
+    return _cached('payments', _read_payments)
+
+
+def _read_payments():
     path = payments_path()
     with lock_for(path):
         data = read_json(path, [])
@@ -625,6 +691,7 @@ def save_payments(payments):
     path = payments_path()
     with lock_for(path):
         atomic_write_json(path, payments)
+    _store_cached('payments', payments)
 
 
 def append_payment(payment):
@@ -792,6 +859,10 @@ def inferred_us_state(customer):
 
 
 def load_customers():
+    return _cached('customers', _read_customers)
+
+
+def _read_customers():
     data = read_json(customers_path(), {})
     if not isinstance(data, dict):
         return {}
@@ -853,6 +924,7 @@ def save_customers(customers):
     path = customers_path()
     with lock_for(path):
         atomic_write_json(path, customers)
+    _store_cached('customers', customers)
 
 
 def load_users():

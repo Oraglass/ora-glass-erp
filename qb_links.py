@@ -69,6 +69,13 @@ def _flush_books(books):
 
 
 @contextmanager
+def open_books():
+    """Read orders, invoices, and links once. Nested calls share that copy."""
+    with _open_books() as books:
+        yield books
+
+
+@contextmanager
 def _open_books():
     current = _books()
     if current is not None:
@@ -688,8 +695,6 @@ def possible_line_rows(invoice, orders=None):
     """Lines that might be an order, without linking anything."""
     if not _is_qb_invoice(invoice) or not manual_invoicing_enabled(invoice.get('customer_id')):
         return []
-    if orders is None:
-        orders = _candidate_orders(invoice.get('customer_id'))
     number = str(invoice.get('qbo_doc_number') or invoice.get('number') or '').strip()
     rows = []
     for line in _invoice_lines(invoice):
@@ -697,7 +702,12 @@ def possible_line_rows(invoice, orders=None):
         if not str(text).strip():
             continue
         amount = _money(line.get('total') if line.get('total') is not None else line.get('amount'))
-        for order in orders:
+        pool = orders
+        if pool is None:
+            pool = _orders_for_text(invoice.get('customer_id'), text)
+        if pool is None:
+            pool = _candidate_orders(invoice.get('customer_id'))
+        for order in pool:
             if not _possible_match(order, text):
                 continue
             rows.append({
@@ -2051,6 +2061,13 @@ def _choice_row(order, review):
 
 def invoice_choice_prompts():
     """Orders that still fit more than one invoice. Nothing is linked."""
+    if _books() is None:
+        with _open_books():
+            return _invoice_choice_prompts()
+    return _invoice_choice_prompts()
+
+
+def _invoice_choice_prompts():
     found = []
     for order in load_orders():
         if not isinstance(order, dict) or str(order.get('status') or '') == 'voided':
@@ -2224,6 +2241,13 @@ def recheck_all():
 
 def replacement_prompts():
     """Same-name orders that need a person to choose. Does not link anything."""
+    if _books() is None:
+        with _open_books():
+            return _replacement_prompts()
+    return _replacement_prompts()
+
+
+def _replacement_prompts():
     found = []
     for invoice in load_invoices():
         if not _is_qb_invoice(invoice) or not manual_invoicing_enabled(invoice.get('customer_id')):
@@ -2234,8 +2258,11 @@ def replacement_prompts():
             text = _line_text(line)
             if not str(text).strip():
                 continue
+            pool = _orders_for_text(invoice.get('customer_id'), text)
+            if pool is None:
+                pool = orders
             by_job = [
-                order for order in orders
+                order for order in pool
                 if _job_match(order, text) and _date_ok(order, invoice)
             ]
             if not by_job:
