@@ -391,6 +391,78 @@ def default_temper(name):
     return 'n/a'
 
 
+def temper_partner(item, rows, want_temper):
+    """The other product in this family that can be used the requested way.
+
+    Same thickness and, when several sheets share a family, the same tariff.
+    A dedicated annealed-only or temperable-only row wins over one that can do both.
+    Empty when this product is already allowed, or when no counterpart exists.
+    """
+    if not item:
+        return ''
+    family = item.get('family') or glass_family(item.get('name') or '')
+    thickness = str(item.get('thickness') or '')
+    tariff = item.get('tariff_percent')
+    pool = []
+    for row in rows or []:
+        if not row or row.get('name') == item.get('name'):
+            continue
+        row_family = row.get('family') or glass_family(row.get('name'))
+        if row_family != family:
+            continue
+        if thickness and str(row.get('thickness') or '') and str(row.get('thickness')) != thickness:
+            continue
+        if want_temper and not row.get('temperable'):
+            continue
+        if not want_temper and not row.get('annealed'):
+            continue
+        pool.append(row)
+    if not pool:
+        return ''
+    same_tariff = [row for row in pool if row.get('tariff_percent') == tariff]
+    candidates = same_tariff or pool
+    if want_temper:
+        exclusive = [row for row in candidates if row.get('temperable') and not row.get('annealed')]
+    else:
+        exclusive = [row for row in candidates if row.get('annealed') and not row.get('temperable')]
+    chosen = sorted(exclusive or candidates, key=lambda row: row.get('name') or '')
+    return chosen[0].get('name') or ''
+
+
+def temper_switch_map(rows):
+    """Each glass name maps to the product to select for Annealed and for Tempered.
+
+    The value is the product itself when it can be used that way. It is a counterpart
+    when this product cannot, and empty when nothing in the family can.
+    """
+    result = {}
+    for item in rows or []:
+        name = item.get('name')
+        if not name:
+            continue
+        if item.get('annealed'):
+            annealed = name
+        else:
+            annealed = temper_partner(item, rows, False)
+        if item.get('temperable'):
+            tempered = name
+        else:
+            tempered = temper_partner(item, rows, True)
+        result[name] = {'annealed': annealed, 'tempered': tempered}
+    return result
+
+
+def temper_pairs(rows):
+    """Unique (annealed name, temperable name) pairs. Names are the catalog strings."""
+    found = set()
+    for choice in temper_switch_map(rows).values():
+        annealed = choice.get('annealed') or ''
+        tempered = choice.get('tempered') or ''
+        if annealed and tempered and annealed != tempered:
+            found.add((annealed, tempered))
+    return sorted(found)
+
+
 def glass_family(name):
     """Shared key for an annealed product and its temperable twin (II EZP, Q-, VT)."""
     text = str(name or '')
