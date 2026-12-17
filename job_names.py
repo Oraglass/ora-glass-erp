@@ -162,6 +162,69 @@ def remember_decision(customer_id, left, right, decision, user=None):
         atomic_write_json(path, kept)
 
 
+_PACKING_TOKEN = re.compile(r'(?<![a-z0-9])((?:d|xf)\d{6,})(?![a-z0-9])', re.I)
+
+
+def order_rank(order):
+    """Older orders sort first. The date leads, then the order id."""
+    day = str((order or {}).get('date') or (order or {}).get('approved_at') or '')[:10]
+    try:
+        number = int((order or {}).get('id') or 0)
+    except (TypeError, ValueError):
+        number = 0
+    return (day, number)
+
+
+def packing_tokens(text):
+    found = []
+    seen = set()
+    for match in _PACKING_TOKEN.finditer(str(text or '')):
+        token = match.group(1).casefold()
+        if token in seen:
+            continue
+        seen.add(token)
+        found.append(token)
+    return found
+
+
+def focus_replacement_orders(orders, line_text, is_invoiced, packing_numbers, already_chosen=None):
+    """Send a new invoice or packing list to the newer order that is not invoiced yet.
+
+    Returns (chosen, needs_confirmation). When this is not a replacement of an
+    already invoiced order, chosen is the original list and nothing is asked.
+    Several newer uninvoiced orders are not guessed: a packing-list number on
+    the line can pick one, otherwise needs_confirmation is true and chosen is
+    those newer orders.
+    """
+    rows = [order for order in orders or [] if isinstance(order, dict)]
+    if already_chosen:
+        linked_here = [order for order in rows if already_chosen(order)]
+        if linked_here:
+            return linked_here, False
+    invoiced = [order for order in rows if is_invoiced(order)]
+    if not invoiced:
+        return rows, False
+    newest = max(invoiced, key=order_rank)
+    fresh = [order for order in rows if order not in invoiced and order_rank(order) > order_rank(newest)]
+    if not fresh:
+        return rows, False
+    if already_chosen:
+        chosen = [order for order in fresh if already_chosen(order)]
+        if len(chosen) == 1:
+            return chosen, False
+    if len(fresh) == 1:
+        return fresh, False
+    tokens = set(packing_tokens(line_text))
+    owners = []
+    for order in fresh:
+        numbers = {str(number or '').strip().casefold() for number in (packing_numbers(order) or [])}
+        if tokens & numbers:
+            owners.append(order)
+    if len(owners) == 1:
+        return owners, False
+    return fresh, True
+
+
 def relation(customer_id, left, right):
     """exact, possible, or blank, after a remembered Different order or Same job answer."""
     level = compare(left, right)

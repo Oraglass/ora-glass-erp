@@ -316,6 +316,26 @@ _LIST_EXCLUDED = (
 )
 
 
+def order_invoiced_elsewhere(order, invoice_id=None):
+    """True when this order was already billed by an ERP invoice or another QuickBooks invoice."""
+    if has_native_customer_invoice(order):
+        return True
+    return any(row.get('invoice_id') != invoice_id for row in links_for_order(order.get('id')))
+
+
+def _focus_job_orders(orders, text, invoice):
+    import job_names
+    return job_names.focus_replacement_orders(
+        orders,
+        text,
+        lambda order: order_invoiced_elsewhere(order, invoice.get('id')),
+        packing_numbers,
+        lambda order: any(
+            row.get('invoice_id') == invoice.get('id') for row in links_for_order(order.get('id'))
+        ),
+    )
+
+
 def _job_match(order, text):
     import job_names
     return job_names.relation(order.get('customer_id'), project_text(order), text) == 'exact'
@@ -528,19 +548,41 @@ def _link_by_lines(invoice):
     """
     number = str(invoice.get('qbo_doc_number') or invoice.get('number') or '').strip()
     if not manual_invoicing_enabled(invoice.get('customer_id')):
-        return [], [], [], []
+        return [], [], [], [], []
     orders = _candidate_orders(invoice.get('customer_id'))
     amounts = {}
     reasons = {}
     matched = {}
     unmatched = []
     possible = []
+    confirmations = []
     blocked = []
     for line in _invoice_lines(invoice):
         text = _line_text(line)
         if not str(text).strip():
             continue
         by_job = [order for order in orders if _job_match(order, text)]
+        if by_job:
+            focused, needs_choice = _focus_job_orders(by_job, text, invoice)
+            if needs_choice:
+                confirmations.append({
+                    'invoice_number': number,
+                    'invoice_id': invoice.get('id'),
+                    'customer_id': invoice.get('customer_id'),
+                    'description': text,
+                    'amount': _money(line.get('total') if line.get('total') is not None else line.get('amount')),
+                    'reason': 'Several newer orders with this job name are not invoiced yet. Choose one. The older invoiced order is left as it is.',
+                    'orders': [
+                        {
+                            'order_id': order.get('id'),
+                            'project': project_text(order),
+                            'date': str(order.get('date') or '')[:10],
+                        }
+                        for order in focused
+                    ],
+                })
+                continue
+            by_job = focused
         suggested = [order for order in orders if _possible_match(order, text)]
         by_list = [
             order for order in orders
@@ -612,7 +654,7 @@ def _link_by_lines(invoice):
     if not matched:
         if dirty:
             save_orders(stored)
-        return [], conflicts, unmatched, possible
+        return [], conflicts, unmatched, possible, confirmations
     before = {
         row.get('order_id'): row.get('amount')
         for row in load_links()
@@ -651,7 +693,7 @@ def _link_by_lines(invoice):
             })
     if dirty:
         save_orders(stored)
-    return linked, conflicts, unmatched, possible
+    return linked, conflicts, unmatched, possible, confirmations
 
 
 def _link_marked_by_number(invoice):
@@ -784,7 +826,7 @@ def _clip(text, limit=80):
     return raw[:limit - 3] + '...'
 
 
-def _report_text(matches, unmatched_lines, skipped, conflicts, possible=None):
+def _report_text(matches, unmatched_lines, skipped, conflicts, possible=None, confirmations=None):
     parts = []
     if matches:
         bits = []
@@ -820,6 +862,15 @@ def _report_text(matches, unmatched_lines, skipped, conflicts, possible=None):
             for row in possible
         ]
         parts.append('Possible match, confirm? ' + '; '.join(bits) + '.')
+    if confirmations:
+        bits = []
+        for row in confirmations:
+            names = ', '.join(
+                f"order {item.get('order_id')} {item.get('project') or ''}".strip()
+                for item in (row.get('orders') or [])
+            )
+            bits.append(f"{_clip(row.get('description'))} — {names}")
+        parts.append('Choose the uninvoiced order: ' + '; '.join(bits) + '.')
     return ' '.join(parts)
 
 
@@ -832,8 +883,11 @@ def attach_synced_invoice(invoice):
     The customer must still use manual QuickBooks invoicing.
     """
     if not _is_qb_invoice(invoice):
-        return {'linked': [], 'conflicts': [], 'unmatched_lines': [], 'skipped_orders': [], 'possible': []}
-    by_line, conflicts, unmatched, possible = _link_by_lines(invoice)
+        return {
+            'linked': [], 'conflicts': [], 'unmatched_lines': [], 'skipped_orders': [],
+            'possible': [], 'confirmations': [],
+        }
+    by_line, conflicts, unmatched, possible, confirmations = _link_by_lines(invoice)
     by_number = _link_marked_by_number(invoice)
     seen = {row.get('order_id') for row in by_line}
     linked = list(by_line)
@@ -846,6 +900,7 @@ def attach_synced_invoice(invoice):
         'unmatched_lines': unmatched,
         'skipped_orders': _voided_name_hits(invoice),
         'possible': possible,
+        'confirmations': confirmations,
     }
 
 
@@ -856,6 +911,7 @@ def recheck_all():
     unmatched = []
     skipped = []
     possible = []
+    confirmations = []
     checked = 0
     for invoice in load_invoices():
         if not _is_qb_invoice(invoice):
@@ -867,6 +923,7 @@ def recheck_all():
         unmatched.extend(result.get('unmatched_lines') or [])
         skipped.extend(result.get('skipped_orders') or [])
         possible.extend(result.get('possible') or [])
+        confirmations.extend(result.get('confirmations') or [])
     conflict_ids = {row.get('order_id') for row in conflicts}
     skipped.extend(_unlinked_orders(conflict_ids))
     skipped = _dedupe_rows(skipped, 'order_id')
@@ -881,8 +938,46 @@ def recheck_all():
         'unmatched_lines': unmatched,
         'skipped_orders': skipped,
         'possible': possible,
-        'report': _report_text(matches, unmatched, skipped, conflicts, possible),
+        'confirmations': confirmations,
+        'report': _report_text(matches, unmatched, skipped, conflicts, possible, confirmations),
     }
+
+
+def replacement_prompts():
+    """Same-name orders that need a person to choose. Does not link anything."""
+    found = []
+    for invoice in load_invoices():
+        if not _is_qb_invoice(invoice) or not manual_invoicing_enabled(invoice.get('customer_id')):
+            continue
+        number = str(invoice.get('qbo_doc_number') or invoice.get('number') or '').strip()
+        orders = _candidate_orders(invoice.get('customer_id'))
+        for line in _invoice_lines(invoice):
+            text = _line_text(line)
+            if not str(text).strip():
+                continue
+            by_job = [order for order in orders if _job_match(order, text)]
+            if not by_job:
+                continue
+            focused, needs_choice = _focus_job_orders(by_job, text, invoice)
+            if not needs_choice:
+                continue
+            found.append({
+                'invoice_number': number,
+                'invoice_id': invoice.get('id'),
+                'customer_id': invoice.get('customer_id'),
+                'description': text,
+                'amount': _money(line.get('total') if line.get('total') is not None else line.get('amount')),
+                'reason': 'Several newer orders with this job name are not invoiced yet. Choose one. The older invoiced order is left as it is.',
+                'orders': [
+                    {
+                        'order_id': order.get('id'),
+                        'project': project_text(order),
+                        'date': str(order.get('date') or '')[:10],
+                    }
+                    for order in focused
+                ],
+            })
+    return found
 
 
 def choices_for_order(order):

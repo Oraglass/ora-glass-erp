@@ -2352,8 +2352,9 @@ async function loadDuplicates() {
   const pairs = payload.pairs || [];
   const ambiguous = payload.ambiguous || [];
   const possible = payload.possible || [];
+  const confirmations = payload.confirmations || [];
   let html = '';
-  if (!pairs.length && !ambiguous.length && !possible.length) {
+  if (!pairs.length && !ambiguous.length && !possible.length && !confirmations.length) {
     box.innerHTML = '<p class="note" id="duplicate-empty">No legacy order matches a real order.</p>';
     return;
   }
@@ -2366,6 +2367,7 @@ async function loadDuplicates() {
     const right = 'Order ' + row.order_id + ' ' + (row.project || '');
     return '<div class="pack-match" id="possible-' + esc(row.kind || 'order') + '-' + esc(row.order_id) + '-' + esc(row.legacy_id || row.invoice_id) + '"><p><strong>Possible match, confirm?</strong></p><p>' + esc(left) + ' and ' + esc(right) + '</p><p><button type="button" class="btn" data-job-decision="same" data-customer="' + esc(row.customer_id) + '" data-left="' + esc(row.kind === 'quickbooks' ? row.description : row.legacy_project) + '" data-right="' + esc(row.project) + '" data-order="' + esc(row.order_id) + '"' + (row.legacy_id ? ' data-legacy="' + esc(row.legacy_id) + '"' : '') + (row.invoice_id ? ' data-invoice="' + esc(row.invoice_id) + '"' : '') + '>Same job, link/merge</button> <button type="button" class="btn secondary" data-job-decision="different" data-customer="' + esc(row.customer_id) + '" data-left="' + esc(row.kind === 'quickbooks' ? row.description : row.legacy_project) + '" data-right="' + esc(row.project) + '" data-order="' + esc(row.order_id) + '"' + (row.legacy_id ? ' data-legacy="' + esc(row.legacy_id) + '"' : '') + (row.invoice_id ? ' data-invoice="' + esc(row.invoice_id) + '"' : '') + '>Different order</button></p></div>';
   }).join('');
+  html += confirmations.map(row => '<div class="pack-match" id="replacement-' + esc(row.invoice_id) + '"><p><strong>Choose the uninvoiced order.</strong> ' + esc(row.invoice_number || '') + ' ' + esc(row.description || '') + '</p><p class="note">' + esc(row.reason || '') + '</p><p>' + (row.orders || []).map(item => '<button type="button" class="btn secondary" data-replacement-order="' + esc(item.order_id) + '" data-replacement-invoice="' + esc(row.invoice_id) + '">Link to order ' + esc(item.order_id) + '</button>').join(' ') + '</p></div>').join('');
   if (ambiguous.length) {
     html += ambiguous.map(row => '<div class="pack-match" id="duplicate-ambiguous-' + esc(row.legacy_id) + '"><p><strong>Order ' + esc(row.legacy_id) + '</strong> ' + esc(row.legacy_project) + '</p><p class="note">' + esc(row.reason) + ' ' + (row.matches || []).map(item => 'Order ' + item.order_id + ' ' + (item.project || '')).join('; ') + '</p></div>').join('');
   }
@@ -2378,6 +2380,22 @@ async function loadDuplicates() {
   box.querySelectorAll('[data-job-decision]').forEach(button => {
     button.addEventListener('click', () => decideJob(button));
   });
+  box.querySelectorAll('[data-replacement-order]').forEach(button => {
+    button.addEventListener('click', () => linkReplacement(button));
+  });
+}
+async function linkReplacement(button) {
+  const orderId = button.getAttribute('data-replacement-order');
+  const invoiceId = button.getAttribute('data-replacement-invoice');
+  if (!window.confirm('Link this QuickBooks invoice to order ' + orderId + '? The older invoiced order is left as it is. Nothing is written to QuickBooks.')) return;
+  const res = await fetch('/api/orders/replacement-link', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({confirm: true, order_id: Number(orderId), invoice_id: Number(invoiceId)})
+  });
+  const payload = await res.json().catch(() => ({}));
+  if (!res.ok) { alert(payload.error || 'Could not link that order'); return; }
+  await loadDuplicates();
+  if (typeof load === 'function') load();
 }
 async function decideJob(button) {
   const decision = button.getAttribute('data-job-decision');
