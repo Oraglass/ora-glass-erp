@@ -7760,9 +7760,22 @@ def filter_quote_rows(quotes):
     return rows
 
 
+def _project_search_text(value):
+    """Letters and digits only, so dots and extra spaces do not block a fragment."""
+    return re.sub(r'[^0-9a-z]+', '', str(value or '').casefold())
+
+
+def _project_matches(order, query):
+    """Every typed word or fragment must appear somewhere in the job name."""
+    haystack = _project_search_text(order.get('project') or order.get('job') or '')
+    terms = [_project_search_text(part) for part in re.split(r'\s+', str(query or '').strip())]
+    terms = [term for term in terms if term]
+    return all(term in haystack for term in terms)
+
+
 def filter_order_rows(orders):
     customer_id = clean_text(request.args.get('customer_id'), 80)
-    project = clean_text(request.args.get('project'), 200).casefold()
+    project = clean_text(request.args.get('project'), 200)
     date_from = _query_date('from')
     date_to = _query_date('to')
     sort = clean_text(request.args.get('sort'), 20)
@@ -7770,10 +7783,8 @@ def filter_order_rows(orders):
     for order in orders:
         if customer_id and order.get('customer_id') != customer_id:
             continue
-        if project:
-            name = str(order.get('project') or order.get('job') or '').casefold()
-            if project not in name:
-                continue
+        if project and not _project_matches(order, project):
+            continue
         day = order_day(order)
         if date_from and day < date_from:
             continue

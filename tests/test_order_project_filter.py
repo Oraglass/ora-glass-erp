@@ -61,6 +61,17 @@ def test_project_filter_is_partial_and_stays_with_the_other_filters(client):
     assert [row['id'] for row in mixed_case] == [5]
     derek = client.get('/api/orders?project=derek').get_json()
     assert [row['id'] for row in derek] == [6]
+    word = client.get('/api/orders', query_string={'project': 'triple'}).get_json()
+    assert {row['id'] for row in word} == {5, 7}
+    for fragment in ('0359', 'vlad', 'AF17.0359', 'AF17 0359', 'Derek'):
+        found = client.get('/api/orders', query_string={'project': fragment}).get_json()
+        assert [row['id'] for row in found] == [5 if fragment != 'Derek' else 6], fragment
+    either_order = client.get('/api/orders', query_string={'project': 'vlad triple'}).get_json()
+    assert [row['id'] for row in either_order] == [5]
+    reversed_words = client.get('/api/orders', query_string={'project': 'triple   vlad'}).get_json()
+    assert [row['id'] for row in reversed_words] == [5]
+    missing_word = client.get('/api/orders', query_string={'project': 'derek triple'}).get_json()
+    assert missing_word == []
     names = client.get('/api/order-projects').get_json()
     assert 'AF17.0359.VLD.vlad.Triple G' in names
     assert 'Maple Triple G lobby' in names
