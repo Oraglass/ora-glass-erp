@@ -1,5 +1,7 @@
 """Pricing catalog stays on the workbook prices until an administrator edits a row."""
 
+import re
+
 from quoting import calculate_price_sqf, load_pricing
 from storage import load_quotes, load_tiers
 from tests.conftest import login, write_user
@@ -264,3 +266,31 @@ def test_tier5_doubles_tier2_including_temper(data_dir):
     assert tier5['price_sqf'] == round(tier2['price_sqf'] * 2, 2)
     assert tier5['price_pc'] == 1281.78
     assert tier5['price_pc'] == round(tier2['price_pc'] * 2, 2)
+
+
+def test_pricing_inputs_are_sized_to_their_content(client):
+    write_user('admin@oraglass.us', 'admin')
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    glass = client.get('/pricing?tab=glass').get_data(as_text=True)
+    names = re.findall(r'name="name" value="([^"]*)" aria-label="Glass name"', glass)
+    assert names
+    longest = max(len(name) for name in names)
+    width = int(re.search(r'style="width: (\d+)ch" name="name" value="[^"]*" aria-label="Glass name"', glass).group(1))
+    assert width >= longest
+    assert 'SKN176II EZP 4mm 3300x5100 MXC tariff 15%' in names or longest >= 20
+    assert glass.count('class="w-yn"') >= 4
+    assert 'class="w-thick"' in glass
+    assert 'class="w-pct"' in glass
+    components = client.get('/pricing?tab=components').get_data(as_text=True)
+    comp_names = re.findall(r'name="name" value="([^"]*)" aria-label="Component name"', components)
+    assert comp_names
+    comp_width = int(re.search(r'style="width: (\d+)ch" name="name" value="[^"]*" aria-label="Component name"', components).group(1))
+    assert comp_width >= max(len(name) for name in comp_names)
+    assert 'Superspacer' in components
+    assert 'class="w-money"' in components
+    assert 'class="w-yn"' in components
+    shown = re.findall(r'value="([^"]*)" readonly tabindex="-1" aria-label="Raw price per sqf"', components)
+    assert shown
+    assert all(re.fullmatch(r'-?\d+\.\d{5}', value) for value in shown)
+    assert 'class="w-formula"' in client.get('/pricing?tab=formula').get_data(as_text=True)
+    assert 'class="w-markup"' in client.get('/pricing?tab=markups').get_data(as_text=True)

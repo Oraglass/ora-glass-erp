@@ -16,6 +16,26 @@ table{width:100%;border-collapse:collapse;font-size:13px}
 th{background:#f5f5f5;padding:8px;text-align:left;border-bottom:2px solid #ddd}
 td{padding:8px;border-bottom:1px solid #eee;vertical-align:top}
 input,select{width:100%;padding:6px 8px;border:1px solid #ddd;border-radius:4px;font-size:13px}
+.sheet{overflow-x:auto}
+table.cols{width:max-content;min-width:100%}
+table.cols input,table.cols select,input.fit,select.fit{width:auto;max-width:none}
+table.cols .w-name,input.w-name{width:44ch}
+table.cols .w-thick,input.w-thick{width:calc(6ch + 18px)}
+table.cols .w-dim,input.w-dim{width:calc(6.5ch + 18px)}
+table.cols .w-money,input.w-money{width:calc(8ch + 18px)}
+table.cols .w-pct,input.w-pct{width:calc(5.5ch + 18px)}
+table.cols .w-mm,input.w-mm{width:calc(6ch + 18px)}
+table.cols .w-factor,input.w-factor{width:calc(5ch + 18px)}
+table.cols .w-set,input.w-set{width:calc(8ch + 18px)}
+table.cols .w-label,input.w-label,select.w-label{width:12em}
+table.cols .w-markup,input.w-markup{width:8ch}
+table.cols .w-formula,input.w-formula{width:16ch}
+table.cols select.w-yn,select.w-yn{width:4.8em}
+select.w-cur{width:6em}
+input.w-rate{width:9ch}
+input.w-date{width:11em}
+table.prices td,table.prices th{white-space:nowrap}
+table.cols input[readonly]{background:#f7f7f7;color:#333}
 .btn{background:#C41E3A;color:white;border:none;padding:8px 14px;border-radius:4px;cursor:pointer;margin-top:12px}
 label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 .row{display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin-bottom:12px}
@@ -47,19 +67,19 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 <label>DWG drawing creation per non-DWG file
 <input class="narrow" name="dwg_creation_fee" type="number" min="0" max="100000" step="0.01" required value="{{ '%.2f'|format(dwg_creation_fee) }}">
 </label>
-<table>
+<div class="sheet"><table class="cols">
 <thead><tr><th>Tier</th><th>Label</th><th>Glass markup %</th><th>Spacer markup %</th></tr></thead>
 <tbody>
 {% for tid, tier in tiers %}
 <tr>
 <td>{{ tid }}</td>
-<td><input name="label_{{ tid }}" value="{{ tier.label }}" required maxlength="40" {% if tid == 'T5' %}readonly{% endif %}></td>
-<td><input name="glass_{{ tid }}" type="number" min="0" max="2000" step="0.01" {% if tid != 'T5' %}required{% endif %} {% if tid == 'T5' %}readonly{% endif %} value="{{ '%.2f'|format(tier.glass_markup * 100) }}"></td>
-<td><input name="spacer_{{ tid }}" type="number" min="0" max="2000" step="0.01" {% if tid != 'T5' %}required{% endif %} {% if tid == 'T5' %}readonly{% endif %} value="{{ '%.2f'|format(tier.spacer_markup * 100) }}"></td>
+<td><input class="w-label" name="label_{{ tid }}" value="{{ tier.label }}" required maxlength="40" {% if tid == 'T5' %}readonly{% endif %}></td>
+<td><input class="w-markup" name="glass_{{ tid }}" type="number" min="0" max="2000" step="0.01" {% if tid != 'T5' %}required{% endif %} {% if tid == 'T5' %}readonly{% endif %} value="{{ '%.2f'|format(tier.glass_markup * 100) }}"></td>
+<td><input class="w-markup" name="spacer_{{ tid }}" type="number" min="0" max="2000" step="0.01" {% if tid != 'T5' %}required{% endif %} {% if tid == 'T5' %}readonly{% endif %} value="{{ '%.2f'|format(tier.spacer_markup * 100) }}"></td>
 </tr>
 {% endfor %}
 </tbody>
-</table>
+</table></div>
 <button class="btn" type="submit">Save markups</button>
 </form>
 
@@ -71,12 +91,12 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 <input type="hidden" name="action" value="countries">
 <div class="row">
 <div><label for="canada">Canada</label>
-<select id="canada" name="canada">
+<select class="w-cur fit" id="canada" name="canada">
 <option value="cad" {% if settings.countries['Canada'] == 'cad' %}selected{% endif %}>CAD</option>
 <option value="usd" {% if settings.countries['Canada'] == 'usd' %}selected{% endif %}>USD</option>
 </select></div>
 <div><label for="united_states">United States</label>
-<select id="united_states" name="united_states">
+<select class="w-cur fit" id="united_states" name="united_states">
 <option value="usd" {% if settings.countries['United States'] == 'usd' %}selected{% endif %}>USD</option>
 <option value="cad" {% if settings.countries['United States'] == 'cad' %}selected{% endif %}>CAD</option>
 </select></div>
@@ -89,8 +109,8 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <input type="hidden" name="action" value="rate">
 <div class="row">
-<div><label for="rate">CAD per 1 USD</label><input id="rate" name="rate" type="number" min="0.0001" step="0.0001" required value="{{ '%.4f'|format(current_rate) }}"></div>
-<div><label for="effective">Effective date</label><input id="effective" name="effective" type="date" required value="{{ today }}"></div>
+<div><label for="rate">CAD per 1 USD</label><input class="w-rate fit" id="rate" name="rate" type="number" min="0.0001" step="0.0001" required value="{{ '%.4f'|format(current_rate) }}"></div>
+<div><label for="effective">Effective date</label><input class="w-date fit" id="effective" name="effective" type="date" required value="{{ today }}"></div>
 <button class="btn" type="submit">Save rate</button>
 </div>
 </form>
@@ -104,43 +124,45 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 </table>
 
 {% elif tab == 'glass' %}
+{% set _glass_lens = glass_rows|map(attribute='name')|map('length')|list %}
+{% set glass_name_ch = ((_glass_lens or [16])|max) + 3 %}
 <p class="note">Each glass row is seeded from the pricing workbook. Base used is the price the sell formula multiplies: raw price &times; (1 + tariff %) &times; (1 + waste %). Saving a row recomputes that base only when the raw price, tariff, or waste changed. In price = no keeps the row out of new calculations. Deactivate hides it as well. The second copy of a duplicated workbook name stays out of the price. Quotes and orders already saved keep their prices.</p>
 <p class="note">Seeded from {{ catalog_source }}.</p>
 <form method="post">
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <input type="hidden" name="action" value="glass">
-<table>
+<div class="sheet"><table class="cols">
 <thead><tr><th>Name</th><th>Thickness</th><th>Sheet W</th><th>Sheet H</th><th>Raw $/sqf</th><th>Tariff %</th><th>Waste %</th><th>Base used</th><th>Temperable</th><th>Annealed</th><th>In price</th><th>Active</th></tr></thead>
 <tbody>
 {% for row in glass_rows %}
 <tr>
-<td><input type="hidden" name="id" value="{{ row.id }}"><input name="name" value="{{ row.name }}" aria-label="Glass name"></td>
-<td><input name="thickness" value="{{ row.thickness }}" aria-label="Thickness"></td>
-<td><input name="sheet_width" value="{{ row.sheet_width }}" aria-label="Sheet width"></td>
-<td><input name="sheet_height" value="{{ row.sheet_height }}" aria-label="Sheet height"></td>
-<td><input name="raw_price" value="{{ row.raw_price }}" aria-label="Raw price"></td>
-<td><input name="tariff_percent" value="{{ row.tariff_percent }}" aria-label="Tariff percent"></td>
-<td><input name="waste_percent" value="{{ row.waste_percent }}" aria-label="Waste percent"></td>
+<td><input type="hidden" name="id" value="{{ row.id }}"><input class="w-name" style="width: {{ glass_name_ch }}ch" name="name" value="{{ row.name }}" aria-label="Glass name"></td>
+<td><input class="w-thick" name="thickness" value="{{ row.thickness }}" aria-label="Thickness"></td>
+<td><input class="w-dim" name="sheet_width" value="{{ row.sheet_width }}" aria-label="Sheet width"></td>
+<td><input class="w-dim" name="sheet_height" value="{{ row.sheet_height }}" aria-label="Sheet height"></td>
+<td><input class="w-money" name="raw_price" value="{{ row.raw_price }}" aria-label="Raw price"></td>
+<td><input class="w-pct" name="tariff_percent" value="{{ row.tariff_percent }}" aria-label="Tariff percent"></td>
+<td><input class="w-pct" name="waste_percent" value="{{ row.waste_percent }}" aria-label="Waste percent"></td>
 <td>{{ '%.5f'|format(row.base_price) }}{% if row.note %}<div class="note off">{{ row.note }}</div>{% endif %}</td>
-<td><select name="temperable" aria-label="Temperable"><option value="yes" {% if row.temperable %}selected{% endif %}>yes</option><option value="no" {% if not row.temperable %}selected{% endif %}>no</option></select></td>
-<td><select name="annealed" aria-label="Annealed"><option value="yes" {% if row.annealed %}selected{% endif %}>yes</option><option value="no" {% if not row.annealed %}selected{% endif %}>no</option></select></td>
-<td><select name="in_price" aria-label="In price"><option value="yes" {% if row.in_price %}selected{% endif %}>yes</option><option value="no" {% if not row.in_price %}selected{% endif %}>no</option></select></td>
-<td><select name="active" aria-label="Active"><option value="yes" {% if row.active %}selected{% endif %}>yes</option><option value="no" {% if not row.active %}selected{% endif %}>no</option></select></td>
+<td><select class="w-yn" name="temperable" aria-label="Temperable"><option value="yes" {% if row.temperable %}selected{% endif %}>yes</option><option value="no" {% if not row.temperable %}selected{% endif %}>no</option></select></td>
+<td><select class="w-yn" name="annealed" aria-label="Annealed"><option value="yes" {% if row.annealed %}selected{% endif %}>yes</option><option value="no" {% if not row.annealed %}selected{% endif %}>no</option></select></td>
+<td><select class="w-yn" name="in_price" aria-label="In price"><option value="yes" {% if row.in_price %}selected{% endif %}>yes</option><option value="no" {% if not row.in_price %}selected{% endif %}>no</option></select></td>
+<td><select class="w-yn" name="active" aria-label="Active"><option value="yes" {% if row.active %}selected{% endif %}>yes</option><option value="no" {% if not row.active %}selected{% endif %}>no</option></select></td>
 </tr>
 {% endfor %}
 </tbody>
-</table>
+</table></div>
 <h3 style="color:#333;margin:18px 0 8px">Add a glass</h3>
 <div class="row">
-<div><label>Name</label><input name="new_name" aria-label="New glass name"></div>
-<div><label>Thickness</label><input name="new_thickness" aria-label="New thickness"></div>
-<div><label>Sheet W</label><input name="new_sheet_width" aria-label="New sheet width"></div>
-<div><label>Sheet H</label><input name="new_sheet_height" aria-label="New sheet height"></div>
-<div><label>Raw $/sqf</label><input name="new_raw_price" aria-label="New raw price"></div>
-<div><label>Tariff %</label><input name="new_tariff_percent" aria-label="New tariff"></div>
-<div><label>Waste %</label><input name="new_waste_percent" aria-label="New waste"></div>
-<div><label>Temperable</label><select name="new_temperable"><option value="yes">yes</option><option value="no">no</option></select></div>
-<div><label>Annealed</label><select name="new_annealed"><option value="yes">yes</option><option value="no">no</option></select></div>
+<div><label>Name</label><input class="w-name fit" name="new_name" aria-label="New glass name"></div>
+<div><label>Thickness</label><input class="w-thick fit" name="new_thickness" aria-label="New thickness"></div>
+<div><label>Sheet W</label><input class="w-dim fit" name="new_sheet_width" aria-label="New sheet width"></div>
+<div><label>Sheet H</label><input class="w-dim fit" name="new_sheet_height" aria-label="New sheet height"></div>
+<div><label>Raw $/sqf</label><input class="w-money fit" name="new_raw_price" aria-label="New raw price"></div>
+<div><label>Tariff %</label><input class="w-pct fit" name="new_tariff_percent" aria-label="New tariff"></div>
+<div><label>Waste %</label><input class="w-pct fit" name="new_waste_percent" aria-label="New waste"></div>
+<div><label>Temperable</label><select class="w-yn fit" name="new_temperable"><option value="yes">yes</option><option value="no">no</option></select></div>
+<div><label>Annealed</label><select class="w-yn fit" name="new_annealed"><option value="yes">yes</option><option value="no">no</option></select></div>
 </div>
 <button class="btn" type="submit">Save glass</button>
 </form>
@@ -150,26 +172,28 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 <form method="post">
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <input type="hidden" name="action" value="temper">
-<table>
+<div class="sheet"><table class="cols">
 <thead><tr><th>Thickness</th><th>Add-on per sq ft</th></tr></thead>
 <tbody>
 {% for row in temper_rows %}
 <tr>
-<td><input name="thickness" value="{{ row.thickness }}" aria-label="Temper thickness"></td>
-<td><input name="addon" value="{{ row.addon }}" aria-label="Temper add-on"></td>
+<td><input class="w-thick" name="thickness" value="{{ row.thickness }}" aria-label="Temper thickness"></td>
+<td><input class="w-money" name="addon" value="{{ row.addon }}" aria-label="Temper add-on"></td>
 </tr>
 {% endfor %}
 </tbody>
-</table>
+</table></div>
 <h3 style="color:#333;margin:18px 0 8px">Add a thickness</h3>
 <div class="row">
-<div><label>Thickness</label><input name="thickness" aria-label="New temper thickness" placeholder="15mm"></div>
-<div><label>Add-on per sq ft</label><input name="addon" aria-label="New temper add-on"></div>
+<div><label>Thickness</label><input class="w-thick fit" name="thickness" aria-label="New temper thickness" placeholder="15mm"></div>
+<div><label>Add-on per sq ft</label><input class="w-money fit" name="addon" aria-label="New temper add-on"></div>
 </div>
 <button class="btn" type="submit">Save temper add-ons</button>
 </form>
 
 {% elif tab == 'components' %}
+{% set _comp_lens = component_rows|map(attribute='name')|map('length')|list %}
+{% set comp_name_ch = ((_comp_lens or [16])|max) + 3 %}
 <p class="note">Spacers use raw $ per foot. Superspacer uses that amount as-is. Technoform multiplies it by the labour add-on (spacer sheet B51, 1.5 = 150%), then averages three sample IGU sizes. That average is the resulting $ per sq ft. Waste is applied after that to get the base the sell price uses. Sealants use price per set. Desiccant, butyl, and corner keys are added only when In price is yes. Quotes and orders already saved keep their prices.</p>
 <form method="post">
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -179,38 +203,38 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 <input class="narrow" id="technoform_foot_factor" name="technoform_foot_factor" value="{{ row.value }}" aria-label="Technoform labour add-on">
 </label>
 {% endfor %}
-<table>
+<div class="sheet"><table class="cols">
 <thead><tr><th>Name</th><th>Kind</th><th>Raw $/ft</th><th>Labour add-on</th><th>$/set</th><th>Spacer mm</th><th>Resulting $/sqf</th><th>Tariff %</th><th>Waste %</th><th>Base used</th><th>In price</th><th>Active</th></tr></thead>
 <tbody>
 {% for row in component_rows %}
 <tr>
-<td><input type="hidden" name="id" value="{{ row.id }}"><input name="name" value="{{ row.name }}" aria-label="Component name"></td>
+<td><input type="hidden" name="id" value="{{ row.id }}"><input class="w-name" style="width: {{ comp_name_ch }}ch" name="name" value="{{ row.name }}" aria-label="Component name"></td>
 <td>{{ row.kind }}</td>
-<td><input name="price_per_ft" value="{{ row.price_per_ft }}" aria-label="Price per foot"></td>
-<td><input name="foot_factor" value="{{ row.foot_factor }}" aria-label="Foot factor"></td>
-<td><input name="price_per_set" value="{{ row.price_per_set }}" aria-label="Price per set"></td>
-<td><input name="spacer_width_mm" value="{{ row.spacer_width_mm }}" aria-label="Spacer width mm"></td>
-<td><input name="raw_price" value="{{ row.raw_price }}" aria-label="Raw price per sqf"></td>
-<td><input name="tariff_percent" value="{{ row.tariff_percent }}" aria-label="Tariff percent"></td>
-<td><input name="waste_percent" value="{{ row.waste_percent }}" aria-label="Waste percent"></td>
+<td><input class="w-money" name="price_per_ft" value="{{ row.price_per_ft }}" aria-label="Price per foot"></td>
+<td><input class="w-factor" name="foot_factor" value="{{ row.foot_factor }}" aria-label="Foot factor"></td>
+<td><input class="w-set" name="price_per_set" value="{{ row.price_per_set }}" aria-label="Price per set"></td>
+<td><input class="w-mm" name="spacer_width_mm" value="{{ row.spacer_width_mm }}" aria-label="Spacer width mm"></td>
+<td>{% if row.kind in ('spacer', 'sealant') %}<input type="hidden" name="raw_price" value="{{ row.raw_price }}"><input class="w-money" value="{{ '%.5f'|format(row.raw_price or 0) }}" readonly tabindex="-1" aria-label="Raw price per sqf">{% else %}<input class="w-money" name="raw_price" value="{{ row.raw_price }}" aria-label="Raw price per sqf">{% endif %}</td>
+<td><input class="w-pct" name="tariff_percent" value="{{ row.tariff_percent }}" aria-label="Tariff percent"></td>
+<td><input class="w-pct" name="waste_percent" value="{{ row.waste_percent }}" aria-label="Waste percent"></td>
 <td>{{ '%.5f'|format(row.base_price) }}{% if row.note %}<div class="note off">{{ row.note }}</div>{% endif %}</td>
-<td><select name="in_price" aria-label="In price"><option value="yes" {% if row.in_price %}selected{% endif %}>yes</option><option value="no" {% if not row.in_price %}selected{% endif %}>no</option></select></td>
-<td><select name="active" aria-label="Active"><option value="yes" {% if row.active %}selected{% endif %}>yes</option><option value="no" {% if not row.active %}selected{% endif %}>no</option></select></td>
+<td><select class="w-yn" name="in_price" aria-label="In price"><option value="yes" {% if row.in_price %}selected{% endif %}>yes</option><option value="no" {% if not row.in_price %}selected{% endif %}>no</option></select></td>
+<td><select class="w-yn" name="active" aria-label="Active"><option value="yes" {% if row.active %}selected{% endif %}>yes</option><option value="no" {% if not row.active %}selected{% endif %}>no</option></select></td>
 </tr>
 {% endfor %}
 </tbody>
-</table>
+</table></div>
 <h3 style="color:#333;margin:18px 0 8px">Add a component</h3>
 <div class="row">
-<div><label>Name</label><input name="new_name" aria-label="New component name"></div>
-<div><label>Kind</label><select name="new_kind" aria-label="New component kind"><option value="spacer">spacer</option><option value="sealant">sealant</option><option value="desiccant">desiccant</option><option value="butyl">butyl</option><option value="corner">corner key</option></select></div>
-<div><label>$/ft</label><input name="new_price_per_ft" aria-label="New price per foot"></div>
-<div><label>$/set</label><input name="new_price_per_set" aria-label="New price per set"></div>
-<div><label>Spacer mm</label><input name="new_spacer_width_mm" aria-label="New spacer width"></div>
-<div><label>Raw $/sqf</label><input name="new_raw_price" aria-label="New component raw price"></div>
-<div><label>Tariff %</label><input name="new_tariff_percent"></div>
-<div><label>Waste %</label><input name="new_waste_percent"></div>
-<div><label>In price</label><select name="new_in_price"><option value="no">no</option><option value="yes">yes</option></select></div>
+<div><label>Name</label><input class="w-name fit" name="new_name" aria-label="New component name"></div>
+<div><label>Kind</label><select class="w-label fit" name="new_kind" aria-label="New component kind"><option value="spacer">spacer</option><option value="sealant">sealant</option><option value="desiccant">desiccant</option><option value="butyl">butyl</option><option value="corner">corner key</option></select></div>
+<div><label>$/ft</label><input class="w-money fit" name="new_price_per_ft" aria-label="New price per foot"></div>
+<div><label>$/set</label><input class="w-set fit" name="new_price_per_set" aria-label="New price per set"></div>
+<div><label>Spacer mm</label><input class="w-mm fit" name="new_spacer_width_mm" aria-label="New spacer width"></div>
+<div><label>Raw $/sqf</label><input class="w-money fit" name="new_raw_price" aria-label="New component raw price"></div>
+<div><label>Tariff %</label><input class="w-pct fit" name="new_tariff_percent"></div>
+<div><label>Waste %</label><input class="w-pct fit" name="new_waste_percent"></div>
+<div><label>In price</label><select class="w-yn fit" name="new_in_price"><option value="no">no</option><option value="yes">yes</option></select></div>
 </div>
 <button class="btn" type="submit">Save components</button>
 </form>
@@ -220,18 +244,18 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 <form method="post">
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <input type="hidden" name="action" value="formula">
-<table>
+<div class="sheet"><table class="cols">
 <thead><tr><th>Setting</th><th>Value</th><th>Where it is used</th></tr></thead>
 <tbody>
 {% for row in formula_rows %}
 <tr>
 <td>{{ row.key }}</td>
-<td><input name="{{ row.key }}" value="{{ row.value }}" aria-label="{{ row.key }}"></td>
+<td><input class="w-formula" name="{{ row.key }}" value="{{ row.value }}" aria-label="{{ row.key }}"></td>
 <td class="note">{{ row.description }}</td>
 </tr>
 {% endfor %}
 </tbody>
-</table>
+</table></div>
 <button class="btn" type="submit">Save formula settings</button>
 </form>
 <h3 style="color:#333;margin:22px 0 8px">Workbook inputs that are not the sell price</h3>
@@ -245,7 +269,7 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 <p class="note">Read-only sell price per sq ft for every glass, tempered lite, spacer, sealant, and same-glass double IGU (both lites, the spacer, and the sealant the quote screen would pick). USD is the calculator price. CAD is that price times the ERP rate in effect today ({{ '%.4f'|format(current_rate) }}). A triple is a double plus a third lite; there is no separate triple price list. This replaces the old three-glass sample.</p>
 <label for="price-search">Search</label>
 <input id="price-search" placeholder="Glass, spacer, or IGU" style="max-width:360px;margin-bottom:12px">
-<table id="price-table">
+<div class="sheet"><table id="price-table" class="cols prices">
 <thead><tr><th>Kind</th><th>Configuration</th><th>T1 USD</th><th>T1 CAD</th><th>T2 USD</th><th>T2 CAD</th><th>T3 USD</th><th>T3 CAD</th><th>T4 USD</th><th>T4 CAD</th><th>T5 USD</th><th>T5 CAD</th></tr></thead>
 <tbody>
 {% for row in price_rows %}
@@ -259,7 +283,7 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 </tr>
 {% endfor %}
 </tbody>
-</table>
+</table></div>
 <script>
 document.getElementById('price-search').addEventListener('input', function () {
   var query = this.value.trim().toLowerCase();
