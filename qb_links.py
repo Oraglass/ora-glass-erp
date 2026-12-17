@@ -90,22 +90,37 @@ def _now():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def remember_link(order_id, invoice_id, by, auto=False, amount=None, reason=None, display_only=False):
+def remember_link(order_id, invoice_id, by, auto=False, amount=None, reason=None, display_only=False, line_memo=None):
     """Remember one link. A second save of the same pair does nothing new.
 
     When amount or reason is given, the stored line share for this order is updated.
+    display_only keeps the invoice on the order without a line amount.
+    line_memo is the QuickBooks line that matched, not the invoice's first line.
     """
     rows = load_links()
     for row in rows:
         if row.get('order_id') == order_id and row.get('invoice_id') == invoice_id:
             changed = False
-            if amount is not None:
+            if display_only:
+                if row.get('amount') is not None:
+                    row['amount'] = None
+                    changed = True
+                if not row.get('display_only'):
+                    row['display_only'] = True
+                    changed = True
+            elif amount is not None:
                 recorded = _money(amount)
                 if row.get('amount') != recorded:
                     row['amount'] = recorded
                     changed = True
+                if row.get('display_only'):
+                    row.pop('display_only', None)
+                    changed = True
             if reason and row.get('reason') != reason:
                 row['reason'] = reason
+                changed = True
+            if line_memo and row.get('line_memo') != line_memo:
+                row['line_memo'] = line_memo
                 changed = True
             if changed:
                 save_links(rows)
@@ -117,12 +132,14 @@ def remember_link(order_id, invoice_id, by, auto=False, amount=None, reason=None
         'by': by or '',
         'auto': bool(auto),
     }
-    if amount is not None:
+    if display_only:
+        entry['display_only'] = True
+    elif amount is not None:
         entry['amount'] = _money(amount)
     if reason:
         entry['reason'] = reason
-    if display_only:
-        entry['display_only'] = True
+    if line_memo:
+        entry['line_memo'] = line_memo
     rows.append(entry)
     save_links(rows)
     return True
@@ -167,6 +184,7 @@ def payment_view(order_id):
     link_rows = links_for_order(order_id)
     amounts = {row.get('invoice_id'): row.get('amount') for row in link_rows}
     reasons = {row.get('invoice_id'): row.get('reason') or '' for row in link_rows}
+    memos = {row.get('invoice_id'): row.get('line_memo') or '' for row in link_rows}
     if not invoices:
         return {'pending': True, 'paid': False, 'balance': None, 'invoices': []}
     shown = []
@@ -183,7 +201,7 @@ def payment_view(order_id):
             'amount': amounts.get(invoice.get('id')),
             'reason': reasons.get(invoice.get('id')) or '',
             'status': 'paid' if left <= 0.009 else ('partial' if left < float(invoice.get('total') or 0) else 'unpaid'),
-            'memo': _memo(invoice),
+            'memo': memos.get(invoice.get('id')) or _memo(invoice),
         })
     return {
         'pending': False,
@@ -465,6 +483,421 @@ def _split_line(orders, amount, text):
     return shares, reasons
 
 
+def _day(value):
+    text = str(value or '').strip()
+    if len(text) >= 10 and text[4] == '-' and text[7] == '-':
+        return text[:10]
+    return ''
+
+
+def _packing_days(order):
+    days = []
+    for entry in (order or {}).get('packing_lists') or []:
+        if not isinstance(entry, dict):
+            continue
+        day = _day(entry.get('date')) or _day(entry.get('uploaded_at'))
+        if day:
+            days.append(day)
+    return days
+
+
+def order_match_day(order):
+    """Earliest invoice date this order can belong to.
+
+    A leftover uses the packing-list date. The order record is often created
+    later, when the list is re-matched, and that later day is not the bill date.
+    A real order uses the day it was created or approved. An invoice dated
+    before that day is not this order's bill.
+    """
+    if (order or {}).get('packing_leftover'):
+        packed = _packing_days(order)
+        if packed:
+            return min(packed)
+    created = [day for day in (_day((order or {}).get('date')), _day((order or {}).get('approved_at'))) if day]
+    if created:
+        return min(created)
+    packed = _packing_days(order)
+    if packed:
+        return min(packed)
+    return ''
+
+
+def _date_ok(order, invoice):
+    anchor = order_match_day(order)
+    day = _day((invoice or {}).get('invoice_date'))
+    if not anchor or not day:
+        return True
+    return day >= anchor
+
+
+def _line_amount(line):
+    return _money(line.get('total') if line.get('total') is not None else line.get('amount'))
+
+
+def _line_has_job(text):
+    import job_names
+    found = job_names.identity(text)
+    return bool(found['codes'] or found['names'] or found['numbers'])
+
+
+def _job_title(text):
+    """The job name without the factory slip number or the HTS tail."""
+    import job_names
+    raw = job_names._PACKING_NUMBER.sub(' ', str(text or ''))
+    raw = re.sub(r'(?i)\b(?:hts|origin)\b.*', ' ', raw)
+    return re.sub(r'\s+', ' ', raw).strip(' .,')
+
+
+def _line_key(invoice, text, amount):
+    import job_names
+    return f"{invoice.get('id')}|{job_names._signature(text)}|{_money(amount):.2f}"
+
+
+def _choice_path():
+    return os.path.join(data_dir(), 'invoice_choices.json')
+
+
+def _load_choices():
+    rows = read_json(_choice_path(), [])
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _choice_for(order_id, invoice_id):
+    for row in _load_choices():
+        if row.get('order_id') == order_id and row.get('invoice_id') == invoice_id:
+            return row.get('decision') or ''
+    return ''
+
+
+def remember_invoice_choice(order_id, invoice_id, decision, user=None):
+    """Remember which invoice belongs to an order when more than one fits.
+
+    Nothing is written to QuickBooks.
+    """
+    if decision not in {'use', 'skip'}:
+        return
+    path = _choice_path()
+    with lock_for(path):
+        rows = _load_choices()
+        kept = [
+            row for row in rows
+            if not (row.get('order_id') == order_id and row.get('invoice_id') == invoice_id)
+        ]
+        kept.append({
+            'order_id': order_id,
+            'invoice_id': invoice_id,
+            'decision': decision,
+            'at': _now(),
+            'by': (user or {}).get('email') or '',
+        })
+        atomic_write_json(path, kept)
+
+
+def _customer_qb_invoices(customer_id):
+    if not manual_invoicing_enabled(customer_id):
+        return []
+    rows = []
+    for invoice in load_invoices():
+        if _is_qb_invoice(invoice) and invoice.get('customer_id') == customer_id:
+            rows.append(invoice)
+    rows.sort(key=lambda invoice: (_day(invoice.get('invoice_date')) or '9999', invoice.get('id') or 0))
+    return rows
+
+
+def _line_hits(order, invoice):
+    hits = []
+    for line in _invoice_lines(invoice):
+        text = _line_text(line)
+        if not text or not _date_ok(order, invoice):
+            continue
+        job = _job_match(order, text)
+        listed = _packing_number_match(order, text)
+        if not job and not listed:
+            continue
+        hits.append({
+            'text': text,
+            'amount': _line_amount(line),
+            'job': job,
+            'listed': listed,
+        })
+    return hits
+
+
+def _invoice_kept_for_order(order, invoice, hit):
+    """True when this order, not a newer one, should carry this invoice line."""
+    text = hit.get('text') or ''
+    peers = []
+    job_owner = False
+    for other in _candidate_orders(order.get('customer_id')):
+        if not _date_ok(other, invoice):
+            continue
+        if _job_match(other, text):
+            job_owner = True
+            if other.get('id') != order.get('id'):
+                peers.append(other)
+    if not hit.get('job'):
+        return bool(hit.get('listed')) and not job_owner
+    focused, needs_choice = _focus_job_orders([order] + peers, text, invoice)
+    if needs_choice:
+        return False
+    return any(item.get('id') == order.get('id') for item in focused)
+
+
+def fitting_invoices(order):
+    """QuickBooks invoices this order can take after the date rule and rule 2."""
+    if not isinstance(order, dict) or order.get('legacy'):
+        return []
+    kept = []
+    for invoice in _customer_qb_invoices(order.get('customer_id')):
+        hits = [hit for hit in _line_hits(order, invoice) if _invoice_kept_for_order(order, invoice, hit)]
+        if hits:
+            kept.append((invoice, hits))
+    return kept
+
+
+def _narrow(order, kept):
+    """One invoice is linked. Two or more wait for a remembered choice."""
+    yes = [pair for pair in kept if _choice_for(order.get('id'), pair[0].get('id')) == 'use']
+    if yes:
+        return yes[:1], None
+    remaining = [pair for pair in kept if _choice_for(order.get('id'), pair[0].get('id')) != 'skip']
+    if len(remaining) > 1:
+        return [], remaining
+    return remaining, None
+
+
+def _resolve_order(order):
+    if not isinstance(order, dict) or order.get('legacy'):
+        return [], None
+    return _narrow(order, fitting_invoices(order))
+
+
+def _real_can_take(invoice, text):
+    """True while some ERP order may still carry this line.
+
+    An order that was given a different invoice does not keep this line.
+    Several newer orders, or two invoices waiting for a choice, do.
+    """
+    owners = [
+        order for order in _candidate_orders(invoice.get('customer_id'))
+        if _date_ok(order, invoice) and (_job_match(order, text) or _packing_number_match(order, text))
+    ]
+    if not owners:
+        return False
+    for order in owners:
+        chosen, review = _resolve_order(order)
+        if review and any(row.get('id') == invoice.get('id') for row, _hits in review):
+            return True
+        if chosen and chosen[0][0].get('id') == invoice.get('id'):
+            return True
+    job_owners = [order for order in owners if _job_match(order, text)]
+    if job_owners:
+        _focused, needs_choice = _focus_job_orders(job_owners, text, invoice)
+        if needs_choice:
+            return True
+    return False
+
+
+def _orders_with_key(orders, key):
+    found = []
+    for order in orders or []:
+        if not isinstance(order, dict):
+            continue
+        for row in order.get('qb_sync_lines') or []:
+            if isinstance(row, dict) and row.get('signature') == key:
+                found.append(order)
+                break
+    return found
+
+
+def _find_fitting_legacy(orders, invoice, text):
+    """An existing legacy that already fits this line, other than a packing leftover."""
+    for order in orders or []:
+        if not isinstance(order, dict) or not order.get('legacy'):
+            continue
+        if order.get('packing_leftover') or order.get('qb_sync_legacy') or order.get('qb_sync_lines'):
+            continue
+        if order.get('customer_id') != invoice.get('customer_id'):
+            continue
+        if str(order.get('status') or '') == 'voided':
+            continue
+        if _job_match(order, text) and _date_ok(order, invoice):
+            return order
+    return None
+
+
+def _plan_unmatched_line(invoice, line, orders, occurrence=1):
+    """What Re-check would do with one line that no real order can take. Does not write."""
+    text = _line_text(line)
+    amount = _line_amount(line)
+    if not text or not _line_has_job(text) or _real_can_take(invoice, text):
+        return None
+    if any(_possible_match(order, text) for order in _candidate_orders(invoice.get('customer_id')) if _date_ok(order, invoice)):
+        return None
+    key = _line_key(invoice, text, amount)
+    number = str(invoice.get('qbo_doc_number') or invoice.get('number') or '').strip()
+    bound = _orders_with_key(orders, key)
+    title = _job_title(text) or text
+    base = {
+        'invoice_id': invoice.get('id'),
+        'invoice_number': number,
+        'invoice_date': _day(invoice.get('invoice_date')),
+        'customer_id': invoice.get('customer_id'),
+        'description': text,
+        'project': title,
+        'amount': amount,
+        'signature': key,
+    }
+    if occurrence <= len(bound):
+        order = bound[occurrence - 1]
+        base.update({
+            'action': 'relink',
+            'order_id': order.get('id'),
+            'project': project_text(order) or title,
+        })
+        return base
+    existing = _find_fitting_legacy(orders, invoice, text)
+    if existing is not None and occurrence == len(bound) + 1:
+        base.update({
+            'action': 'relink',
+            'order_id': existing.get('id'),
+            'project': project_text(existing) or title,
+        })
+        return base
+    base['action'] = 'create'
+    return base
+
+
+def _claim_line(order, invoice, text, amount, key):
+    rows = [row for row in (order.get('qb_sync_lines') or []) if isinstance(row, dict)]
+    if not any(row.get('signature') == key for row in rows):
+        rows.append({
+            'invoice_id': invoice.get('id'),
+            'signature': key,
+            'amount': _money(amount),
+            'description': text,
+        })
+    order['qb_sync_lines'] = rows
+    order['qb_sync_legacy'] = True
+    order['legacy'] = True
+    number = str(invoice.get('qbo_doc_number') or invoice.get('number') or '').strip()
+    reason = 'Created by QuickBooks sync for this line. This is the only order carrying the amount'
+    remember_link(
+        order.get('id'), invoice.get('id'), 'quickbooks', auto=True,
+        amount=amount, reason=reason, line_memo=text,
+    )
+    if not is_marked(order):
+        _auto_mark(order, invoice, amount, reason)
+    elif isinstance(order.get('qb_manual'), dict) and order['qb_manual'].get('auto'):
+        order['qb_manual']['amount'] = _money(amount)
+        order['qb_manual']['numbers'] = [number] if number else []
+        order['qb_manual'].pop('display_only', None)
+    note = 'Linked by QuickBooks sync for this line. Not invoiced from the ERP.'
+    if note not in str(order.get('notes') or ''):
+        order['notes'] = (str(order.get('notes') or '') + '\n' + note).strip()
+    if not _money(order.get('total')):
+        order['total'] = _money(amount)
+    return reason
+
+
+def _new_sync_order(invoice, text, amount, key, stored):
+    day = _day(invoice.get('invoice_date')) or datetime.now(timezone.utc).date().isoformat()
+    customer = load_customers().get(invoice.get('customer_id') or '') or {}
+    title = _job_title(text) or text
+    note = (
+        'Created by QuickBooks sync for a line no ERP order could take. '
+        'Not invoiced from the ERP.'
+    )
+    order_id = max([item.get('id') or 0 for item in stored] or [0]) + 1
+    order = {
+        'id': order_id,
+        'legacy': True,
+        'qb_sync_legacy': True,
+        'qb_sync_lines': [],
+        'customer_id': invoice.get('customer_id'),
+        'company': invoice.get('company') or customer.get('name') or '',
+        'project': title,
+        'po': '',
+        'status': 'approved',
+        'issuer': invoice.get('issuer') or 'us',
+        'currency': invoice.get('currency') or 'usd',
+        'items': [],
+        'total': _money(amount),
+        'shipments': [],
+        'packing_lists': [],
+        'notes': note,
+        'date': day,
+        'approved_by': 'QuickBooks sync',
+        'approved_at': f'{day}T00:00:00+00:00',
+        'changelog': [{
+            'at': _now(),
+            'user': 'QuickBooks sync',
+            'changes': [{'field': 'notes', 'new': note}],
+        }],
+        'quote_id': None,
+    }
+    stored.append(order)
+    _claim_line(order, invoice, text, amount, key)
+    return order
+
+
+def _ensure_line_legacy(invoice, line, stored, occurrence=1):
+    """Create or reuse one legacy order for a line no ERP order can take."""
+    plan = _plan_unmatched_line(invoice, line, stored, occurrence)
+    if not plan:
+        return None
+    text = plan['description']
+    amount = plan['amount']
+    key = plan['signature']
+    if plan['action'] == 'relink' and plan.get('order_id'):
+        order = next((row for row in stored if row.get('id') == plan['order_id']), None)
+        if order is None:
+            return None
+        _claim_line(order, invoice, text, amount, key)
+        return order
+    return _new_sync_order(invoice, text, amount, key, stored)
+
+
+def _cover_unmatched_lines(invoice, stored):
+    """One legacy order per QuickBooks line that the date rule leaves with nobody."""
+    seen = {}
+    created = []
+    for line in _invoice_lines(invoice):
+        text = _line_text(line)
+        if not text:
+            continue
+        amount = _line_amount(line)
+        key = _line_key(invoice, text, amount)
+        seen[key] = seen.get(key, 0) + 1
+        order = _ensure_line_legacy(invoice, line, stored, seen[key])
+        if order is not None:
+            created.append(order)
+    return created
+
+
+def preview_legacy_plan():
+    """Read-only list of legacy orders Re-check would create or relink. Does not write."""
+    orders = [row for row in load_orders() if isinstance(row, dict)]
+    plans = []
+    seen = {}
+    for invoice in load_invoices():
+        if not _is_qb_invoice(invoice) or not manual_invoicing_enabled(invoice.get('customer_id')):
+            continue
+        for line in _invoice_lines(invoice):
+            text = _line_text(line)
+            if not text:
+                continue
+            key = _line_key(invoice, text, _line_amount(line))
+            marker = (invoice.get('id'), key)
+            seen[marker] = seen.get(marker, 0) + 1
+            plan = _plan_unmatched_line(invoice, line, orders, seen[marker])
+            if plan:
+                plans.append(plan)
+    return plans
+
+
 def _candidate_orders(customer_id):
     """Non-voided orders for this customer. Currency and company do not matter.
 
@@ -539,13 +972,32 @@ def _auto_mark(order, invoice, amount, reason):
     _note_link(order, _link_sentence(number, amount, reason))
 
 
+def _apply_unmatched(invoice, stored, unmatched):
+    """Create the legacy order for each line that is still nobody's."""
+    wanted = {row.get('description') for row in unmatched}
+    seen = {}
+    handled = set()
+    dirty = False
+    for line in _invoice_lines(invoice):
+        text = _line_text(line)
+        if text not in wanted:
+            continue
+        key = _line_key(invoice, text, _line_amount(line))
+        seen[key] = seen.get(key, 0) + 1
+        if _ensure_line_legacy(invoice, line, stored, seen[key]) is not None:
+            dirty = True
+            handled.add(text)
+    return [row for row in unmatched if row.get('description') not in handled], dirty
+
+
 def _link_by_lines(invoice):
     """Match each line to orders of a customer who still invoices in QuickBooks.
 
-    A job name matches on its own. Packing lists are not required, and the order
-    can be in another currency or still Approved. Every order that shares that
-    job name is linked. The line amount is split across them.
-    Lines with no ERP order are left alone. They are the legacy jobs on the same invoice.
+    A line belongs to an order only when the invoice date is on or after the
+    order's date (the packing-list date for a leftover). The job name has to
+    match. When two invoices still fit one order, neither is linked until
+    someone chooses. A line no order can take becomes one legacy order, and
+    that order carries the line amount.
     An order that already has an ERP invoice is flagged and not linked.
     """
     number = str(invoice.get('qbo_doc_number') or invoice.get('number') or '').strip()
@@ -554,6 +1006,7 @@ def _link_by_lines(invoice):
     orders = _candidate_orders(invoice.get('customer_id'))
     amounts = {}
     reasons = {}
+    memos = {}
     matched = {}
     unmatched = []
     possible = []
@@ -563,7 +1016,7 @@ def _link_by_lines(invoice):
         text = _line_text(line)
         if not str(text).strip():
             continue
-        by_job = [order for order in orders if _job_match(order, text)]
+        by_job = [order for order in orders if _job_match(order, text) and _date_ok(order, invoice)]
         if by_job:
             focused, needs_choice = _focus_job_orders(by_job, text, invoice)
             if needs_choice:
@@ -572,7 +1025,7 @@ def _link_by_lines(invoice):
                     'invoice_id': invoice.get('id'),
                     'customer_id': invoice.get('customer_id'),
                     'description': text,
-                    'amount': _money(line.get('total') if line.get('total') is not None else line.get('amount')),
+                    'amount': _line_amount(line),
                     'reason': 'Several newer orders with this job name are not invoiced yet. Choose one. The older invoiced order is left as it is.',
                     'orders': [
                         {
@@ -585,12 +1038,16 @@ def _link_by_lines(invoice):
                 })
                 continue
             by_job = focused
-        suggested = [order for order in orders if _possible_match(order, text)]
+        suggested = [
+            order for order in orders
+            if _possible_match(order, text) and _date_ok(order, invoice)
+        ]
         by_list = [
             order for order in orders
-            if order not in by_job and order not in suggested and _packing_number_match(order, text)
+            if order not in by_job and order not in suggested
+            and _packing_number_match(order, text) and _date_ok(order, invoice)
         ]
-        amount = _money(line.get('total') if line.get('total') is not None else line.get('amount'))
+        amount = _line_amount(line)
         for order in suggested:
             possible.append({
                 'order_id': order.get('id'),
@@ -603,15 +1060,33 @@ def _link_by_lines(invoice):
                 'reason': 'Possible match, confirm?',
             })
         hits = by_job or ([] if suggested else by_list)
+        if hits:
+            eligible = []
+            for order in hits:
+                chosen, review = _resolve_order(order)
+                if review or not chosen or chosen[0][0].get('id') != invoice.get('id'):
+                    continue
+                eligible.append(order)
+            if not eligible:
+                if not suggested and not _real_can_take(invoice, text):
+                    unmatched.append({
+                        'invoice_number': number,
+                        'invoice_id': invoice.get('id'),
+                        'description': text,
+                        'amount': amount,
+                        'reason': 'No order for this customer can take this line. The invoice is dated before those orders.',
+                    })
+                continue
+            hits = eligible
         if not hits:
-            if suggested:
+            if suggested or _real_can_take(invoice, text):
                 continue
             unmatched.append({
                 'invoice_number': number,
                 'invoice_id': invoice.get('id'),
                 'description': text,
                 'amount': amount,
-                'reason': 'No order for this customer has this job name or packing list number.',
+                'reason': 'No order for this customer can take this line. The invoice is dated before those orders.',
             })
             continue
         linkable = []
@@ -629,6 +1104,8 @@ def _link_by_lines(invoice):
             reason = line_reasons.get(oid) or ''
             if reason and reason not in reasons.setdefault(oid, []):
                 reasons[oid].append(reason)
+            if text not in memos.setdefault(oid, []):
+                memos[oid].append(text)
             matched[oid] = order
     stored = load_orders()
     by_id = {row.get('id'): row for row in stored if isinstance(row, dict)}
@@ -658,6 +1135,8 @@ def _link_by_lines(invoice):
         dirty = dirty or cover_dirty
         if covered_text:
             unmatched = [row for row in unmatched if row.get('description') not in covered_text]
+        unmatched, legacy_dirty = _apply_unmatched(invoice, stored, unmatched)
+        dirty = dirty or legacy_dirty
         if dirty:
             save_orders(stored)
         return covered, conflicts, unmatched, possible, confirmations
@@ -675,6 +1154,7 @@ def _link_by_lines(invoice):
             dirty = True
         created = remember_link(
             oid, invoice.get('id'), 'quickbooks', auto=True, amount=amount, reason=reason,
+            line_memo=' · '.join(memos.get(oid) or []),
         )
         amount_changed = oid in before and _money(before.get(oid)) != _money(amount)
         manual = current.get('qb_manual') if isinstance(current.get('qb_manual'), dict) else None
@@ -701,6 +1181,8 @@ def _link_by_lines(invoice):
     dirty = dirty or cover_dirty
     if covered_text:
         unmatched = [row for row in unmatched if row.get('description') not in covered_text]
+    unmatched, legacy_dirty = _apply_unmatched(invoice, stored, unmatched)
+    dirty = dirty or legacy_dirty
     linked.extend(covered)
     if dirty:
         save_orders(stored)
@@ -719,34 +1201,67 @@ def _source_ids(order):
     return found
 
 
-def _legacy_should_show(order, invoice, text, real_orders):
-    """A legacy order displays the invoice, and is not given any of the line amount.
+def _leftover_on_invoice(order, invoice, text, real_orders):
+    """A packing leftover displays this invoice, with no amount, when the date fits.
 
-    A leftover does this only when the line is linked to the real order it came
-    from. Rack numbers are ignored. A newer uninvoiced ERP order keeps a new
-    invoice; the older leftover is not added to that invoice.
+    The real order it came from has to be linked to this same invoice.
+    A QuickBooks-sync legacy is not a leftover and is not shown here.
+    Rack numbers are ignored.
     """
-    if not _job_match(order, text):
+    if not order.get('packing_leftover') or order.get('qb_sync_legacy'):
+        return False
+    if not _job_match(order, text) or not _date_ok(order, invoice):
         return False
     focused, needs_choice = _focus_job_orders(real_orders, text, invoice) if real_orders else ([], False)
     if needs_choice:
         return False
     owner_ids = {row.get('id') for row in focused} if real_orders else set()
-    narrowed = bool(real_orders) and owner_ids != {row.get('id') for row in real_orders}
-    if order.get('packing_leftover'):
-        sources = set(_source_ids(order))
-        if not sources:
-            return False
-        linked_here = {
-            row.get('order_id') for row in load_links()
-            if row.get('invoice_id') == invoice.get('id')
-        }
-        if not (sources & linked_here):
-            return False
-        if owner_ids and not (sources & owner_ids):
-            return False
-        return True
-    return not narrowed
+    sources = set(_source_ids(order))
+    if not sources:
+        return False
+    linked_here = {
+        row.get('order_id') for row in load_links()
+        if row.get('invoice_id') == invoice.get('id')
+    }
+    if not (sources & linked_here):
+        return False
+    if owner_ids and not (sources & owner_ids):
+        return False
+    return True
+
+
+def _leftover_fits(order):
+    """Invoices a leftover may display, before a two-invoice choice."""
+    if not order.get('packing_leftover'):
+        return []
+    kept = []
+    reals = _candidate_orders(order.get('customer_id'))
+    for invoice in _customer_qb_invoices(order.get('customer_id')):
+        hits = []
+        for line in _invoice_lines(invoice):
+            text = _line_text(line)
+            if not text:
+                continue
+            line_reals = [item for item in reals if _job_match(item, text) and _date_ok(item, invoice)]
+            if _leftover_on_invoice(order, invoice, text, line_reals):
+                hits.append({'text': text, 'amount': _line_amount(line)})
+        if hits:
+            kept.append((invoice, hits))
+    return kept
+
+
+def _legacy_should_show(order, invoice, text, real_orders):
+    """True only for the one invoice a leftover should display.
+
+    Two fitting invoices wait for a choice. A legacy that is not a leftover
+    is linked by the line it carries, with the line amount, not by this display.
+    """
+    if not _leftover_on_invoice(order, invoice, text, real_orders):
+        return False
+    chosen, review = _narrow(order, _leftover_fits(order))
+    if review or not chosen:
+        return False
+    return chosen[0][0].get('id') == invoice.get('id')
 
 
 def _legacy_cover_reason(order, invoice):
@@ -788,11 +1303,15 @@ def _note_display_only(order, invoice, reason):
         _note_link(order, _display_sentence(number, reason))
         return True
     numbers = [str(value).strip() for value in (manual.get('numbers') or []) if str(value).strip()]
-    if number and number not in numbers:
-        numbers.append(number)
-        manual['numbers'] = numbers
-        _note_link(order, _display_sentence(number, reason))
-        return True
+    wanted = [number] if number else []
+    if manual.get('auto') or manual.get('display_only'):
+        if numbers != wanted or not manual.get('display_only'):
+            manual['numbers'] = wanted
+            manual['display_only'] = True
+            manual.pop('amount', None)
+            if number and number not in numbers:
+                _note_link(order, _display_sentence(number, reason))
+            return True
     return False
 
 
@@ -832,7 +1351,7 @@ def _mark_legacy_coverage(invoice, orders):
             reason = _legacy_cover_reason(order, invoice)
             created = remember_link(
                 order.get('id'), invoice.get('id'), 'quickbooks', auto=True,
-                reason=reason, display_only=True,
+                reason=reason, display_only=True, line_memo=text,
             )
             if _note_display_only(order, invoice, reason):
                 dirty = True
@@ -851,19 +1370,16 @@ def _mark_legacy_coverage(invoice, orders):
 
 
 def acknowledge_legacy_coverage(customer_id=None):
-    """Apply legacy invoice display to stored QuickBooks invoices. Does not call QuickBooks."""
-    orders = load_orders()
-    dirty = False
+    """Apply the date rules to stored QuickBooks invoices. Does not call QuickBooks."""
+    changed = False
     for invoice in load_invoices():
         if not _is_qb_invoice(invoice):
             continue
         if customer_id and invoice.get('customer_id') != customer_id:
             continue
-        _covered, changed, _text = _mark_legacy_coverage(invoice, orders)
-        dirty = dirty or changed
-    if dirty:
-        save_orders(orders)
-    return dirty
+        attach_synced_invoice(invoice)
+        changed = True
+    return changed
 
 
 def _link_marked_by_number(invoice):
@@ -878,6 +1394,8 @@ def _link_marked_by_number(invoice):
         if order.get('customer_id') != invoice.get('customer_id'):
             continue
         if books_issuer(order) != issuer:
+            continue
+        if not _date_ok(order, invoice):
             continue
         if not _typed_number_matches(order, invoice):
             continue
@@ -996,7 +1514,196 @@ def _clip(text, limit=80):
     return raw[:limit - 3] + '...'
 
 
-def _report_text(matches, unmatched_lines, skipped, conflicts, possible=None, confirmations=None):
+def _invoice_by_id(invoice_id):
+    for invoice in load_invoices():
+        if invoice.get('id') == invoice_id:
+            return invoice
+    return None
+
+
+def _typed_invoice_ids(order):
+    """Invoices whose number a person typed. Automatic marks are not typed."""
+    manual = order.get('qb_manual') if isinstance(order.get('qb_manual'), dict) else None
+    if not manual or not manual.get('at') or manual.get('auto') or manual.get('display_only'):
+        return set()
+    found = set()
+    for invoice in _customer_qb_invoices(order.get('customer_id')):
+        if _date_ok(order, invoice) and _typed_number_matches(order, invoice):
+            found.add(invoice.get('id'))
+    return found
+
+
+def _plain_legacy_allowed(order):
+    """Keep a recorded legacy link that this pass cannot replace.
+
+    A link to an invoice with no matching line stays. A link dated before the
+    order, or a line a real order carries, does not.
+    """
+    allowed = set()
+    for link in links_for_order(order.get('id')):
+        invoice = _invoice_by_id(link.get('invoice_id'))
+        if invoice is None or not _date_ok(order, invoice):
+            continue
+        texts = [
+            text for text in (_line_text(line) for line in _invoice_lines(invoice))
+            if text and _job_match(order, text)
+        ]
+        if not texts:
+            allowed.add(invoice.get('id'))
+            continue
+        if any(_real_can_take(invoice, text) for text in texts):
+            continue
+        allowed.add(invoice.get('id'))
+    return allowed
+
+
+def _allowed_invoice_ids(order):
+    """Auto links that still follow the date and job-name rules."""
+    if order.get('qb_sync_lines'):
+        allowed = set()
+        for row in order.get('qb_sync_lines') or []:
+            if not isinstance(row, dict):
+                continue
+            invoice = _invoice_by_id(row.get('invoice_id'))
+            text = row.get('description') or ''
+            if invoice is None:
+                continue
+            if text and _real_can_take(invoice, text):
+                continue
+            allowed.add(row.get('invoice_id'))
+        return allowed
+    if order.get('packing_leftover'):
+        chosen, review = _narrow(order, _leftover_fits(order))
+        if review or not chosen:
+            return set()
+        return {chosen[0][0].get('id')}
+    if order.get('legacy'):
+        return _plain_legacy_allowed(order)
+    chosen, review = _resolve_order(order)
+    allowed = set() if review or not chosen else {chosen[0][0].get('id')}
+    allowed.update(_typed_invoice_ids(order))
+    for link in links_for_order(order.get('id')):
+        invoice = _invoice_by_id(link.get('invoice_id'))
+        if invoice is None or not _date_ok(order, invoice) or _invoice_lines(invoice):
+            continue
+        allowed.add(invoice.get('id'))
+    return allowed
+
+
+def _drop_auto_links(order_id, allowed):
+    rows = load_links()
+    kept = []
+    changed = False
+    for row in rows:
+        if row.get('order_id') == order_id and row.get('auto') and row.get('invoice_id') not in allowed:
+            changed = True
+            continue
+        kept.append(row)
+    if changed:
+        save_links(kept)
+    return changed
+
+
+def _refresh_mark(order):
+    """Rebuild an automatic invoice list from the links that remain."""
+    manual = order.get('qb_manual') if isinstance(order.get('qb_manual'), dict) else None
+    if not manual or not manual.get('at'):
+        return False
+    if not manual.get('auto') and not manual.get('display_only'):
+        return False
+    links = links_for_order(order.get('id'))
+    if not links:
+        order['qb_manual'] = None
+        return True
+    numbers = []
+    total = 0.0
+    has_amount = False
+    for link in links:
+        invoice = _invoice_by_id(link.get('invoice_id')) or {}
+        number = str(invoice.get('qbo_doc_number') or invoice.get('number') or '').strip()
+        if number and number not in numbers:
+            numbers.append(number)
+        if not link.get('display_only') and link.get('amount') is not None:
+            total = round(total + _money(link.get('amount')), 2)
+            has_amount = True
+    changed = list(manual.get('numbers') or []) != numbers
+    manual['numbers'] = numbers
+    if has_amount:
+        if manual.get('amount') != total or manual.get('display_only'):
+            changed = True
+        manual['amount'] = total
+        manual.pop('display_only', None)
+    else:
+        if not manual.get('display_only') or 'amount' in manual:
+            changed = True
+        manual['display_only'] = True
+        manual.pop('amount', None)
+    return changed
+
+
+def reconcile_auto_links():
+    """Drop automatic links the date rule rejects, then show the numbers that remain.
+
+    A number typed by a person is left as it is. Nothing is written to QuickBooks.
+    """
+    orders = load_orders()
+    dirty = False
+    for order in orders:
+        if not isinstance(order, dict) or str(order.get('status') or '') == 'voided':
+            continue
+        if not manual_invoicing_enabled(order.get('customer_id')):
+            continue
+        if _drop_auto_links(order.get('id'), _allowed_invoice_ids(order)):
+            dirty = True
+        if _refresh_mark(order):
+            dirty = True
+    if dirty:
+        save_orders(orders)
+    return dirty
+
+
+def _choice_row(order, review):
+    invoices = []
+    for invoice, hits in review:
+        invoices.append({
+            'invoice_id': invoice.get('id'),
+            'number': str(invoice.get('qbo_doc_number') or invoice.get('number') or ''),
+            'invoice_date': _day(invoice.get('invoice_date')),
+            'description': ' · '.join(hit.get('text') or '' for hit in hits),
+            'amount': round(sum(_money(hit.get('amount')) for hit in hits), 2),
+        })
+    return {
+        'order_id': order.get('id'),
+        'project': project_text(order),
+        'customer_id': order.get('customer_id'),
+        'reason': 'More than one QuickBooks invoice fits this order. Choose one.',
+        'invoices': invoices,
+    }
+
+
+def invoice_choice_prompts():
+    """Orders that still fit more than one invoice. Nothing is linked."""
+    found = []
+    for order in load_orders():
+        if not isinstance(order, dict) or str(order.get('status') or '') == 'voided':
+            continue
+        if order.get('qb_sync_legacy'):
+            continue
+        if not manual_invoicing_enabled(order.get('customer_id')):
+            continue
+        if order.get('packing_leftover'):
+            _chosen, review = _narrow(order, _leftover_fits(order))
+        elif order.get('legacy'):
+            continue
+        else:
+            _chosen, review = _resolve_order(order)
+        if review:
+            found.append(_choice_row(order, review))
+    found.sort(key=lambda row: row.get('order_id') or 0)
+    return found
+
+
+def _report_text(matches, unmatched_lines, skipped, conflicts, possible=None, confirmations=None, invoice_choices=None):
     parts = []
     if matches:
         bits = []
@@ -1041,6 +1748,12 @@ def _report_text(matches, unmatched_lines, skipped, conflicts, possible=None, co
             )
             bits.append(f"{_clip(row.get('description'))} — {names}")
         parts.append('Choose the uninvoiced order: ' + '; '.join(bits) + '.')
+    if invoice_choices:
+        bits = [
+            f"order {row.get('order_id')} {row.get('project') or ''}".strip()
+            for row in invoice_choices
+        ]
+        parts.append('Choose the invoice: ' + '; '.join(bits) + '.')
     return ' '.join(parts)
 
 
@@ -1064,6 +1777,7 @@ def attach_synced_invoice(invoice):
     for row in by_number:
         if row.get('order_id') not in seen:
             linked.append(row)
+    reconcile_auto_links()
     return {
         'linked': linked,
         'conflicts': conflicts,
@@ -1099,7 +1813,9 @@ def recheck_all():
     skipped = _dedupe_rows(skipped, 'order_id')
     skipped.sort(key=lambda row: row.get('order_id') or 0)
     conflicts = _dedupe_rows(conflicts, 'order_id')
+    reconcile_auto_links()
     matches = _match_rows()
+    invoice_choices = invoice_choice_prompts()
     return {
         'checked': checked,
         'linked': linked,
@@ -1109,7 +1825,10 @@ def recheck_all():
         'skipped_orders': skipped,
         'possible': possible,
         'confirmations': confirmations,
-        'report': _report_text(matches, unmatched, skipped, conflicts, possible, confirmations),
+        'invoice_choices': invoice_choices,
+        'report': _report_text(
+            matches, unmatched, skipped, conflicts, possible, confirmations, invoice_choices,
+        ),
     }
 
 
@@ -1125,7 +1844,10 @@ def replacement_prompts():
             text = _line_text(line)
             if not str(text).strip():
                 continue
-            by_job = [order for order in orders if _job_match(order, text)]
+            by_job = [
+                order for order in orders
+                if _job_match(order, text) and _date_ok(order, invoice)
+            ]
             if not by_job:
                 continue
             focused, needs_choice = _focus_job_orders(by_job, text, invoice)

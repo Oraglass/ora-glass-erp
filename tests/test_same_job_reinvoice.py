@@ -96,7 +96,7 @@ def test_several_newer_orders_wait_unless_a_packing_list_number_picks_one(client
     _qb('INV-1', PROJECT, 100, '1')
     assert login(client, 'admin@oraglass.us').status_code == 302
     assert client.post('/api/orders/quickbooks-links/recheck', json={'confirm': True}).status_code == 200
-    _order(9, '2026-12-20')
+    _order(9, '2026-12-16')
     _order(10, '2026-12-11')
     _qb('INV-2', PROJECT + ', D261200099', 80, '2')
     waiting = client.post('/api/orders/quickbooks-links/recheck', json={'confirm': True}).get_json()
