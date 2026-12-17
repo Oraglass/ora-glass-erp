@@ -1081,6 +1081,26 @@ def possible_orders(parsed, orders):
     return _job_level_orders(parsed, orders, 'possible')
 
 
+def focus_replacements(parsed, hits):
+    """Prefer a newer uninvoiced order when an older order with this job is already invoiced.
+
+    Returns (orders, needs_confirmation). needs_confirmation means several newer
+    orders are open and the packing list number does not pick one.
+    """
+    import job_names
+    import qb_links
+    text = ' '.join([
+        str((parsed or {}).get('number') or ''),
+        str((parsed or {}).get('project') or (parsed or {}).get('job') or ''),
+    ])
+    return job_names.focus_replacement_orders(
+        hits,
+        text,
+        lambda order: qb_links.order_invoiced_elsewhere(order),
+        qb_links.packing_numbers,
+    )
+
+
 def _legacy_catalog(order):
     """A pre-ERP job has no quote lines. The packing list itself is the piece list."""
     from documents import piece_size_text

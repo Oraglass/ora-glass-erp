@@ -10856,6 +10856,14 @@ def _place_parsed_packing(parsed, filename, stored, user, replacing=False):
         return {'saved': None, 'review': queued}
     orders = load_orders()
     hits = packing.candidate_orders(parsed, orders)
+    hits, needs_choice = packing.focus_replacements(parsed, hits)
+    if needs_choice:
+        message = (
+            'This job is already invoiced on an older order. '
+            'Several newer orders are not invoiced yet. Choose the order.'
+        )
+        queued = _queue_packing(parsed, filename, stored, user, 'ambiguous', message, hits)
+        return {'saved': None, 'review': queued}
     chosen = packing.choose_packing_order(parsed, hits, orders)
     if chosen is None:
         possible = [] if hits else packing.possible_orders(parsed, orders)
@@ -12776,7 +12784,58 @@ def list_duplicate_orders():
     if user.get('role') != 'admin':
         return json_error('Only an administrator can review duplicate orders.', 403)
     pairs, ambiguous, possible = duplicate_order_rows()
-    return jsonify({'pairs': pairs, 'ambiguous': ambiguous, 'possible': possible})
+    import qb_links
+    return jsonify({
+        'pairs': pairs,
+        'ambiguous': ambiguous,
+        'possible': possible,
+        'confirmations': qb_links.replacement_prompts(),
+    })
+
+
+@app.route('/api/orders/replacement-link', methods=['POST'])
+@module_required('orders')
+def link_replacement_order():
+    """Link one chosen newer order to a QuickBooks line. Does not call QuickBooks."""
+    user = current_user()
+    if not can_issue_invoices(user):
+        return json_error('You do not have permission to link a QuickBooks invoice.', 403)
+    data = json_body() or {}
+    if not data.get('confirm'):
+        return json_error('Confirm before linking this order.', 400)
+    try:
+        order_id = int(data.get('order_id'))
+        invoice_id = int(data.get('invoice_id'))
+    except (TypeError, ValueError):
+        return json_error('Choose the order and the invoice.', 400)
+    import qb_links
+    invoice = next((row for row in load_invoices() if row.get('id') == invoice_id), None)
+    order = next((row for row in load_orders() if row.get('id') == order_id), None)
+    if not invoice or not order:
+        return json_error('Not found', 404)
+    prompts = [
+        row for row in qb_links.replacement_prompts()
+        if row.get('invoice_id') == invoice_id and any(item.get('order_id') == order_id for item in row.get('orders') or [])
+    ]
+    if not prompts:
+        return json_error('That order is not one of the choices for this invoice.', 400)
+    amount = round(sum(float(row.get('amount') or 0) for row in prompts), 2)
+    reason = 'Matched the job name. Linked this newer order. The older invoiced order was left as it is.'
+    qb_links.remember_link(order_id, invoice_id, user.get('email') or '', auto=True, amount=amount, reason=reason)
+
+    def mark(current):
+        if not qb_links.is_marked(current):
+            qb_links._auto_mark(current, invoice, amount, reason)
+        else:
+            qb_links._note_link(current, qb_links._link_sentence(
+                invoice.get('qbo_doc_number') or invoice.get('number') or '', amount, reason,
+            ))
+        return current, None
+
+    saved, error = update_order(order_id, mark)
+    if error:
+        return json_error(error, 400)
+    return jsonify(order_for_viewer(saved, user))
 
 
 @app.route('/api/orders/job-decisions', methods=['POST'])
