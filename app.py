@@ -5616,13 +5616,16 @@ def _template_payload(data, existing=None):
         for key in ('width', 'height', 'qty', 'glass'):
             if not columns[key]:
                 return None, 'Map the width, height, quantity, and glass columns.'
+    sheet = clean_text(data.get('sheet'), 80)
+    if sheet.casefold() == 'first sheet if blank':
+        sheet = ''
     record = {
         'customer_id': customer_id,
         'name': name,
         'kind': kind,
         'unit': unit,
         'match': clean_text(data.get('match'), 80),
-        'sheet': clean_text(data.get('sheet'), 80),
+        'sheet': sheet,
         'header_row': header_row,
         'columns': columns,
         'pdf_mode': pdf_mode,
@@ -5874,7 +5877,9 @@ def list_order_templates():
     if user.get('role') not in {'admin', 'customer'} and not customer_id:
         return json_error('Choose a customer company.', 400)
     rows = _templates_visible(user, customer_id)
-    return jsonify([public_template(row) for row in rows])
+    response = jsonify([public_template(row) for row in rows])
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 @app.route('/api/order-templates', methods=['POST'])

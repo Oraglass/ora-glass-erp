@@ -334,23 +334,44 @@ def _blank_row(values):
     return not any(_clean_label(value) for value in values)
 
 
+def _group_label(row):
+    """Text on a row that has no sizes. Later sized rows can use it as the glass name."""
+    parts = [_clean_label(cell) for cell in row]
+    label = ' '.join(part for part in parts if part).strip()
+    if len(label) < 3 or not re.search(r'[A-Za-z]', label):
+        return ''
+    if label.casefold() in {'total', 'subtotal', 'grand total', 'page'}:
+        return ''
+    return label
+
+
 def parse_table_rows(rows, template):
     header_row = int(template.get('header_row') or 1)
     headers, body = _header_and_body(rows, header_row)
     indexes = _mapped_indexes(headers, template.get('columns') or {})
     raws = []
+    current_glass = ''
     for offset, row in enumerate(body, start=header_row + 1):
-        picked = [_cell(row, indexes[key]) for key in ('width', 'height', 'qty', 'glass', 'spacer', 'mark')]
-        if _blank_row(picked):
+        width = _clean_label(_cell(row, indexes['width']))
+        height = _clean_label(_cell(row, indexes['height']))
+        if not width and not height:
+            label = _group_label(row)
+            if label:
+                current_glass = label
             continue
+        glass = _clean_label(_cell(row, indexes['glass']))
+        if glass:
+            current_glass = glass
+        else:
+            glass = current_glass
         raws.append({
             'source_row': offset,
-            'width_raw': _clean_label(picked[0]),
-            'height_raw': _clean_label(picked[1]),
-            'qty_raw': _clean_label(picked[2]),
-            'glass_name': _clean_label(picked[3]),
-            'spacer_name': _clean_label(picked[4]),
-            'mark': _clean_label(picked[5]),
+            'width_raw': width,
+            'height_raw': height,
+            'qty_raw': _clean_label(_cell(row, indexes['qty'])),
+            'glass_name': glass,
+            'spacer_name': _clean_label(_cell(row, indexes['spacer'])),
+            'mark': _clean_label(_cell(row, indexes['mark'])),
         })
     return _lines_from_raw(raws, template.get('unit') or 'auto')
 
