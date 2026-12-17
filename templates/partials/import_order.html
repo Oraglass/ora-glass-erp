@@ -36,7 +36,7 @@
 <h3 style="margin-bottom:8px">Match names</h3>
 <p class="import-note">Connect each name from the order form to one of ours. The quote cannot be created until every line is matched.</p>
 <div id="map-fields"></div>
-<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:12px 0"><input type="checkbox" id="map-remember" checked> Remember these matches for this company</label>
+<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:12px 0"><input type="checkbox" id="map-remember"> Remember these matches for this company</label>
 <button type="button" class="btn" id="map-save">Save matches</button>
 <p id="map-error" class="import-error" style="display:none"></p>
 </div>
@@ -213,6 +213,7 @@
     const rows = (data.unmatched_glass || []).map(name => mapRow('glass', name)).concat((data.unmatched_spacer || []).map(name => mapRow('spacer', name)));
     document.getElementById('map-fields').innerHTML = rows.join('');
     document.getElementById('map-error').style.display = 'none';
+    document.getElementById('map-remember').checked = false;
     document.getElementById('map-modal').classList.add('open');
   }
   document.getElementById('map-fields').addEventListener('input', (event) => {

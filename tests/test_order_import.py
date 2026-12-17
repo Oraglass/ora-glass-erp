@@ -62,6 +62,15 @@ def test_fractions_inches_and_millimetres_convert_to_inches():
     assert parsed['lines'][0]['glass_name'] == 'Their Clear'
 
 
+def test_remember_matches_starts_unchecked(client):
+    write_user('admin@oraglass.us', 'admin')
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    page = client.get('/quotes').get_data(as_text=True)
+    assert 'id="map-remember"' in page
+    assert 'id="map-remember" checked' not in page
+    assert "getElementById('map-remember').checked = false" in page
+
+
 def test_excel_import_requires_a_mapping_then_reuses_it(client):
     write_user('admin@oraglass.us', 'admin')
     write_user('lee@harbor.example', 'customer', customer_id='harbor', customer_name='Harbor Glass', customer_subrole='management')
