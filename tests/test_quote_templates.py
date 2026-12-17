@@ -49,6 +49,20 @@ def test_a_group_header_glass_name_fills_the_sized_rows_under_it():
     assert 'Project Name' not in ' '.join(line['glass_name'] for line in lines)
 
 
+def test_a_heading_with_no_real_size_is_not_an_unmatched_glass_line():
+    rows = _orwell_rows()
+    rows.insert(3, ['Unit Price Actual Block', '', '', '', '', '', '', ''])
+    rows.insert(4, ['', '', '1', 'Unit', 'Price', '', '', 'Unit Price Actual Block'])
+    parsed = parse_table_rows(rows, _orwell_template())
+    lines = parsed['lines']
+    assert [line['mark'] for line in lines] == ['W35/1', 'W35/2', 'L1']
+    assert lines[0]['glass_name'] == ORWELL_GLASS
+    assert lines[1]['glass_name'] == ORWELL_GLASS
+    assert lines[2]['glass_name'] == '4mm Clear'
+    assert all(line['width'] and line['height'] for line in lines)
+    assert 'Unit Price Actual Block' not in ' '.join(line['glass_name'] for line in lines)
+
+
 def test_a_sized_row_without_a_group_header_still_needs_a_glass_name():
     parsed = parse_table_rows(
         [

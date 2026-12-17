@@ -334,6 +334,26 @@ def _blank_row(values):
     return not any(_clean_label(value) for value in values)
 
 
+_MAKEUP_RE = re.compile(
+    r'(?i)(?:\d+\s*mm|\d+\s*/\s*\d+|temper|\bclear\b|low[\s-]*e|\bloe\b|\bargon\b|\bcoat\b|\bspacer\b|\bigu\b|solarban|\bpane\b|\bglass\b)'
+)
+
+
+def _looks_like_makeup(text):
+    """A glass or IGU description, not a bid-summary heading such as Unit Price Actual Block."""
+    return bool(_MAKEUP_RE.search(text or ''))
+
+
+def _readable_size(value):
+    if not value:
+        return False
+    try:
+        parse_dimension(value)
+    except OrderImportError:
+        return False
+    return True
+
+
 def _group_label(row):
     """Text on a row that has no sizes. Later sized rows can use it as the glass name."""
     parts = [_clean_label(cell) for cell in row]
@@ -354,9 +374,9 @@ def parse_table_rows(rows, template):
     for offset, row in enumerate(body, start=header_row + 1):
         width = _clean_label(_cell(row, indexes['width']))
         height = _clean_label(_cell(row, indexes['height']))
-        if not width and not height:
+        if not _readable_size(width) and not _readable_size(height):
             label = _group_label(row)
-            if label:
+            if label and _looks_like_makeup(label):
                 current_glass = label
             continue
         glass = _clean_label(_cell(row, indexes['glass']))
@@ -498,6 +518,11 @@ def _convert_size(raw, fallback, errors, label):
 
 
 def _finish_lines(lines, unit_used):
+    # A heading with no readable width and no readable height is not an order line.
+    lines = [
+        line for line in lines
+        if not line.get('source_row') or line.get('width') is not None or line.get('height') is not None
+    ]
     usable = [line for line in lines if line.get('width') and line.get('height') and line.get('qty')]
     looks_wrong = not lines or len(usable) * 2 < len([line for line in lines if line.get('source_row')])
     return {

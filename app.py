@@ -5689,7 +5689,7 @@ def _import_spec(line):
         sealant = suggest_sealant(spacer, sealants).get('selected') or ''
     return {
         'glass1': line.get('glass_product') or '',
-        'temper1': 'n/a',
+        'temper1': _line_temper(line, 0),
         'spacer1': spacer,
         'sealant1': sealant,
         'glass2': '',
@@ -5702,6 +5702,127 @@ def _import_spec(line):
         'height': line.get('height'),
         'unit': 'in',
     }
+
+
+def _line_temper(line, index):
+    lites = line.get('lites') if isinstance(line.get('lites'), list) else []
+    if index < len(lites) and isinstance(lites[index], dict) and lites[index].get('temper') in {'yes', 'n/a'}:
+        return lites[index]['temper']
+    posted = line.get(f'temper{index + 1}')
+    if posted in {'yes', 'n/a'}:
+        return posted
+    return 'n/a'
+
+
+def _temper_flag(value):
+    if isinstance(value, str) and value.strip().lower() in {'yes', 'tempered', 'true', '1'}:
+        return 'yes'
+    return 'n/a'
+
+
+def _truthy_flag(value):
+    if isinstance(value, str):
+        return value.strip().lower() in {'1', 'true', 'yes', 'argon', 'igu'}
+    return bool(value)
+
+
+def _glass_choice(value, glass_names, spacer_names):
+    """A saved match is a product name, or a single tempered lite, or a double/triple IGU."""
+    if isinstance(value, str):
+        return _known_product(value, glass_names)
+    if not isinstance(value, dict):
+        return ''
+    glass = _known_product(value.get('glass') or value.get('glass_product'), glass_names)
+    wants_igu = _truthy_flag(value.get('igu')) or bool(
+        value.get('glass2') or value.get('glass2_product') or value.get('panes')
+    )
+    if not wants_igu:
+        if not glass:
+            return ''
+        temper = _temper_flag(value.get('temper1') if 'temper1' in value else value.get('temper'))
+        if temper != 'yes':
+            return glass
+        return {'igu': False, 'glass': glass, 'temper1': 'yes'}
+    try:
+        panes = int(value.get('panes') or 2)
+    except (TypeError, ValueError):
+        panes = 2
+    if any(value.get(key) for key in ('glass3', 'glass3_product', 'spacer2', 'spacer2_product')):
+        panes = max(panes, 3)
+    panes = 3 if panes >= 3 else 2
+    glass2 = _known_product(value.get('glass2') or value.get('glass2_product'), glass_names)
+    spacer = _known_product(value.get('spacer') or value.get('spacer_product'), spacer_names)
+    if not glass or not glass2 or not spacer:
+        return ''
+    choice = {
+        'igu': True,
+        'panes': panes,
+        'argon': _truthy_flag(value.get('argon')),
+        'glass': glass,
+        'temper1': _temper_flag(value.get('temper1')),
+        'glass2': glass2,
+        'temper2': _temper_flag(value.get('temper2')),
+        'glass3': '',
+        'temper3': 'n/a',
+        'spacer': spacer,
+        'spacer2': '',
+    }
+    if panes >= 3:
+        glass3 = _known_product(value.get('glass3') or value.get('glass3_product'), glass_names)
+        spacer2 = _known_product(value.get('spacer2') or value.get('spacer2_product'), spacer_names)
+        if not glass3 or not spacer2:
+            return ''
+        choice['glass3'] = glass3
+        choice['temper3'] = _temper_flag(value.get('temper3'))
+        choice['spacer2'] = spacer2
+    return choice
+
+
+def _remember_glass(target, pairs, glass_names, spacer_names):
+    for source, product in (pairs or {}).items():
+        choice = _glass_choice(product, glass_names, spacer_names)
+        if source and choice:
+            target[str(source).casefold()] = choice
+
+
+def _apply_glass_choice(line, choice, sealants):
+    if isinstance(choice, str):
+        choice = {'igu': False, 'glass': choice, 'temper1': 'n/a'}
+    if not choice.get('igu'):
+        line['igu'] = False
+        line['panes'] = 1
+        line['argon'] = False
+        line['glass_product'] = choice.get('glass') or ''
+        line['glass2_product'] = ''
+        line['glass3_product'] = ''
+        line['spacer2_product'] = ''
+        line['temper1'] = choice.get('temper1') or 'n/a'
+        line['lites'] = [{'product': line['glass_product'], 'temper': line['temper1']}]
+        return
+    panes = 3 if int(choice.get('panes') or 2) >= 3 else 2
+    line['igu'] = True
+    line['panes'] = panes
+    line['argon'] = bool(choice.get('argon'))
+    line['glass_product'] = choice.get('glass') or ''
+    line['glass2_product'] = choice.get('glass2') or ''
+    line['glass3_product'] = choice.get('glass3') or '' if panes >= 3 else ''
+    line['spacer_product'] = choice.get('spacer') or ''
+    line['spacer2_product'] = choice.get('spacer2') or '' if panes >= 3 else ''
+    products = [line['glass_product'], line['glass2_product'], line['glass3_product']]
+    tempers = [
+        choice.get('temper1') if choice.get('temper1') in {'yes', 'n/a'} else 'n/a',
+        choice.get('temper2') if choice.get('temper2') in {'yes', 'n/a'} else 'n/a',
+        choice.get('temper3') if choice.get('temper3') in {'yes', 'n/a'} else 'n/a',
+    ]
+    line['lites'] = [
+        {'product': products[index], 'temper': tempers[index]}
+        for index in range(panes)
+    ]
+    line['temper1'] = tempers[0]
+    line['temper2'] = tempers[1] if panes > 1 else 'n/a'
+    line['temper3'] = tempers[2] if panes > 2 else 'n/a'
+    line['sealant'] = suggest_sealant(line['spacer_product'], sealants).get('selected') or '' if line['spacer_product'] else ''
+    line['sealant2'] = suggest_sealant(line['spacer2_product'], sealants).get('selected') or '' if line['spacer2_product'] else ''
 
 
 def _price_import_line(line, tier, currency, fx_rate=None):
@@ -5724,14 +5845,8 @@ def _apply_saved_mappings(parsed, customer_id, tier, currency, extra_glass=None,
     saved = company_mappings(customer_id)
     glass_map = {}
     spacer_map = {}
-    for source, product in (saved.get('glass') or {}).items():
-        known = _known_product(product, glass_names)
-        if source and known:
-            glass_map[str(source).casefold()] = known
-    for source, product in (extra_glass or {}).items():
-        known = _known_product(product, glass_names)
-        if source and known:
-            glass_map[str(source).casefold()] = known
+    _remember_glass(glass_map, saved.get('glass'), glass_names, spacer_names)
+    _remember_glass(glass_map, extra_glass, glass_names, spacer_names)
     for source, product in (saved.get('spacer') or {}).items():
         known = _known_product(product, spacer_names)
         if source and known:
@@ -5746,11 +5861,14 @@ def _apply_saved_mappings(parsed, customer_id, tier, currency, extra_glass=None,
     glass_aliases = dict(aliases.get('glass') or {})
     spacer_aliases = dict(aliases.get('spacer') or {})
     for source, product in glass_map.items():
-        glass_aliases.setdefault(orgadata_import.glass_alias_key(source), product)
+        if isinstance(product, str):
+            glass_aliases.setdefault(orgadata_import.glass_alias_key(source), product)
     sealants = _live_materials()[2]
     unmatched_glass = []
     unmatched_spacer = []
     for line in parsed.get('lines') or []:
+        if line.get('width') in (None, 0) and line.get('height') in (None, 0):
+            continue
         errors = [error for error in (line.get('errors') or []) if not str(error).startswith('Unmatched') and not str(error).startswith('Choose an ERP')]
         raw_glass = line.get('glass_name') or ''
         build = orgadata_import.match_igu_description(
@@ -5775,16 +5893,27 @@ def _apply_saved_mappings(parsed, customer_id, tier, currency, extra_glass=None,
             _price_import_line(line, tier, currency)
             _note_import_clear_vitro(line)
             continue
-        line['igu'] = False
-        product = glass_map.get(raw_glass.casefold()) or exact_glass.get(raw_glass.casefold(), '') if raw_glass else ''
-        line['glass_product'] = product or ''
-        line['glass2_product'] = ''
-        line['glass3_product'] = ''
-        line['spacer2_product'] = ''
-        if raw_glass and not product:
-            errors.append('Unmatched glass')
-            if raw_glass not in unmatched_glass:
-                unmatched_glass.append(raw_glass)
+        choice = glass_map.get(raw_glass.casefold()) or exact_glass.get(raw_glass.casefold(), '') if raw_glass else ''
+        if choice:
+            _apply_glass_choice(line, choice, sealants)
+            if line.get('igu'):
+                line['errors'] = errors
+                _price_import_line(line, tier, currency)
+                _note_import_clear_vitro(line)
+                continue
+        else:
+            line['igu'] = False
+            line['panes'] = 1
+            line['argon'] = False
+            line['glass_product'] = ''
+            line['glass2_product'] = ''
+            line['glass3_product'] = ''
+            line['spacer2_product'] = ''
+            line['lites'] = []
+            if raw_glass:
+                errors.append('Unmatched glass')
+                if raw_glass not in unmatched_glass:
+                    unmatched_glass.append(raw_glass)
         raw_spacer = line.get('spacer_name') or ''
         if raw_spacer:
             spacer = spacer_map.get(raw_spacer.casefold()) or exact_spacer.get(raw_spacer.casefold(), '')
@@ -6133,7 +6262,7 @@ def map_order_import(import_id):
     glass_names, spacer_names = _catalog_names()
     glass = data.get('glass') if isinstance(data.get('glass'), dict) else {}
     spacer = data.get('spacer') if isinstance(data.get('spacer'), dict) else {}
-    valid_glass = {str(source): _known_product(product, glass_names) for source, product in glass.items()}
+    valid_glass = {str(source): _glass_choice(product, glass_names, spacer_names) for source, product in glass.items()}
     valid_spacer = {str(source): _known_product(product, spacer_names) for source, product in spacer.items()}
     if any(source and not product for source, product in list(valid_glass.items()) + list(valid_spacer.items())):
         return json_error('Each name has to match one of our products.', 400)
@@ -6182,14 +6311,21 @@ def _normalize_import_lines(raw_lines):
         glass2 = _known_product(raw.get('glass2_product'), glass_names) if raw.get('glass2_product') else ''
         glass3 = _known_product(raw.get('glass3_product'), glass_names) if raw.get('glass3_product') else ''
         spacer2 = _known_product(raw.get('spacer2_product'), spacer_names) if raw.get('spacer2_product') else ''
-        panes = len(parsed_igu['lites']) if parsed_igu else (3 if glass3 or spacer2 else 2)
+        if parsed_igu:
+            panes = len(parsed_igu['lites'])
+        else:
+            try:
+                posted_panes = int(raw.get('panes') or 0)
+            except (TypeError, ValueError):
+                posted_panes = 0
+            panes = 3 if glass3 or spacer2 or posted_panes >= 3 else 2
         if igu:
             if not glass2:
-                errors.append('Choose the inner glass.')
+                errors.append('Choose the middle glass.' if panes >= 3 else 'Choose the inner glass.')
             if not spacer:
                 errors.append('Choose a spacer.')
             if panes >= 3 and not glass3:
-                errors.append('Choose the middle glass.')
+                errors.append('Choose the inner glass.')
             if panes >= 3 and not spacer2:
                 errors.append('Choose the second spacer.')
         if errors:
@@ -6200,15 +6336,31 @@ def _normalize_import_lines(raw_lines):
         elif argon is None and parsed_igu:
             argon = parsed_igu.get('argon')
         lites = []
-        if parsed_igu:
+        if igu:
             products = [glass, glass2, glass3]
-            for index, lite in enumerate(parsed_igu['lites']):
+            count = panes if panes >= 2 else 2
+            for index in range(count):
+                posted = raw.get(f'temper{index + 1}')
+                if posted in {'yes', 'n/a'}:
+                    temper = posted
+                elif parsed_igu:
+                    temper = 'yes' if parsed_igu.get('tempered') else 'n/a'
+                else:
+                    temper = 'n/a'
+                source = ''
+                thickness = None
+                if parsed_igu and index < len(parsed_igu.get('lites') or []):
+                    source = parsed_igu['lites'][index].get('source') or ''
+                    thickness = parsed_igu['lites'][index].get('thickness_mm')
                 lites.append({
-                    'source': lite.get('source') or '',
-                    'thickness_mm': lite.get('thickness_mm'),
+                    'source': source,
+                    'thickness_mm': thickness,
                     'product': products[index] if index < len(products) else '',
-                    'temper': 'yes' if parsed_igu.get('tempered') else 'n/a',
+                    'temper': temper,
                 })
+        else:
+            posted = raw.get('temper1')
+            lites = [{'product': glass, 'temper': posted if posted in {'yes', 'n/a'} else 'n/a'}]
         line = {
             'mark': clean_text(raw.get('mark'), 80),
             'width': width,

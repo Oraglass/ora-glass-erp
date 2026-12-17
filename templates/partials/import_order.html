@@ -33,12 +33,16 @@
 
 <div class="map-modal" id="map-modal">
 <div class="map-card">
+<div class="map-scroll">
 <h3 style="margin-bottom:8px">Match names</h3>
-<p class="import-note">Connect each name from the order form to one of ours. The quote cannot be created until every line is matched.</p>
+<p class="import-note">Match each name to a single glass, or build a double or triple IGU (lites, temper, spacer, and gas). The quote cannot be created until every line is matched.</p>
 <div id="map-fields"></div>
-<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:12px 0"><input type="checkbox" id="map-remember" checked> Remember these matches for this company</label>
+</div>
+<div class="map-actions">
+<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:0 0 12px"><input type="checkbox" id="map-remember"> Remember these matches for this company</label>
 <button type="button" class="btn" id="map-save">Save matches</button>
 <p id="map-error" class="import-error" style="display:none"></p>
+</div>
 </div>
 </div>
 
@@ -158,9 +162,16 @@
       const panes = Number(line.panes || (line.lites || []).length || 2);
       const glassCell = igu
         ? '<div class="import-note">Outer</div><select data-field="glass" aria-label="Outer glass" style="width:170px">' + optionList(IMPORT.glass, line.glass_product || '') + '</select>'
-          + (panes >= 3 ? '<div class="import-note">Middle</div><select data-field="glass3" aria-label="Middle glass" style="width:170px">' + optionList(IMPORT.glass, line.glass3_product || '') + '</select>' : '')
-          + '<div class="import-note">Inner</div><select data-field="glass2" aria-label="Inner glass" style="width:170px">' + optionList(IMPORT.glass, line.glass2_product || '') + '</select>'
-        : '<select data-field="glass" aria-label="Our glass" style="width:150px">' + optionList(IMPORT.glass, line.glass_product || '') + '</select>';
+          + temperControl('temper1', liteTemper(line, 0))
+          + (panes >= 3
+            ? '<div class="import-note">Middle</div><select data-field="glass2" aria-label="Middle glass" style="width:170px">' + optionList(IMPORT.glass, line.glass2_product || '') + '</select>'
+              + temperControl('temper2', liteTemper(line, 1))
+              + '<div class="import-note">Inner</div><select data-field="glass3" aria-label="Inner glass" style="width:170px">' + optionList(IMPORT.glass, line.glass3_product || '') + '</select>'
+              + temperControl('temper3', liteTemper(line, 2))
+            : '<div class="import-note">Inner</div><select data-field="glass2" aria-label="Inner glass" style="width:170px">' + optionList(IMPORT.glass, line.glass2_product || '') + '</select>'
+              + temperControl('temper2', liteTemper(line, 1)))
+        : '<select data-field="glass" aria-label="Our glass" style="width:150px">' + optionList(IMPORT.glass, line.glass_product || '') + '</select>'
+          + temperControl('temper1', liteTemper(line, 0));
       const gas = line.argon ? 'yes' : 'no';
       const spacerCell = igu
         ? '<div class="import-note">Spacer</div><select data-field="spacer" aria-label="Spacer" style="width:170px">' + optionList(IMPORT.spacers, line.spacer_product || '') + '</select>'
@@ -202,35 +213,128 @@
     const unmatched = (data.unmatched_glass || []).length || (data.unmatched_spacer || []).length;
     if (unmatched) openMap(data);
   }
+  function temperControl(field, selected) {
+    const value = selected === 'yes' ? 'yes' : 'n/a';
+    return '<select data-field="' + field + '" aria-label="Tempering" style="width:110px">'
+      + '<option value="n/a"' + (value === 'n/a' ? ' selected' : '') + '>Annealed</option>'
+      + '<option value="yes"' + (value === 'yes' ? ' selected' : '') + '>Tempered</option></select>';
+  }
+  function liteTemper(line, index) {
+    const lites = line.lites || [];
+    const lite = lites[index];
+    if (lite && (lite.temper === 'yes' || lite.temper === 'n/a')) return lite.temper;
+    return line['temper' + (index + 1)] === 'yes' ? 'yes' : 'n/a';
+  }
+  function productOptions(names) {
+    return '<option value="">Select...</option>' + names.map(item => '<option value="' + esc(item) + '">' + esc(item) + '</option>').join('');
+  }
+  function temperPick(lite) {
+    return '<label class="import-note">Tempering</label><select data-part="temper" data-lite="' + lite + '" aria-label="Tempering">'
+      + '<option value="n/a">Annealed</option><option value="yes">Tempered</option></select>';
+  }
+  function glassPick(label, lite) {
+      return '<label class="import-note">' + label + '</label><select class="map-product" data-part="glass" data-lite="' + lite + '" size="3" aria-label="' + label + '">'
+      + productOptions(IMPORT.glass) + '</select>' + temperPick(lite);
+  }
+  function spacerPick(label, lite) {
+    return '<label class="import-note">' + label + '</label><select class="map-product" data-part="spacer" data-lite="' + lite + '" size="3" aria-label="' + label + '">'
+      + productOptions(IMPORT.spacers) + '</select>';
+  }
   function mapRow(kind, name) {
-    const names = kind === 'glass' ? IMPORT.glass : IMPORT.spacers;
-    const options = names.map(item => '<option value="' + esc(item) + '">' + esc(item) + '</option>').join('');
-    return '<div class="map-row"><strong>' + esc(name) + '</strong><div class="import-note">' + (kind === 'glass' ? 'Glass' : 'Spacer') + '</div>'
-      + '<input class="map-search" placeholder="Search" style="width:100%;margin-top:4px;padding:6px">'
-      + '<select class="map-choice" data-kind="' + kind + '" data-raw="' + esc(name) + '" size="5"><option value="">Select...</option>' + options + '</select></div>';
+    if (kind === 'spacer') {
+      return '<div class="map-row" data-kind="spacer" data-raw="' + esc(name) + '"><strong>' + esc(name) + '</strong><div class="import-note">Spacer</div>'
+        + '<input class="map-search" placeholder="Search" style="width:100%;margin-top:4px;padding:6px">'
+        + '<select class="map-choice" size="5">' + productOptions(IMPORT.spacers) + '</select></div>';
+    }
+    const argon = /argon/i.test(name) ? 'yes' : 'no';
+    return '<div class="map-row" data-kind="glass" data-raw="' + esc(name) + '"><strong style="display:block">' + esc(name) + '</strong>'
+      + '<label class="import-note" style="display:block">Build <select class="map-build" aria-label="Build" style="width:auto">'
+      + '<option value="single">Single</option><option value="2">Double IGU</option><option value="3">Triple IGU</option></select></label>'
+      + '<input class="map-search" placeholder="Search products" style="width:100%;margin-top:4px;padding:6px">'
+      + '<div class="map-single">' + glassPick('Glass', '1') + '</div>'
+      + '<div class="map-igu" hidden>'
+      + glassPick('Outer glass', '1')
+      + '<div class="map-double">' + glassPick('Inner glass', '2') + '</div>'
+      + '<div class="map-middle" hidden>'
+      + glassPick('Middle glass', '2') + spacerPick('Spacer 2', '2') + glassPick('Inner glass', '3')
+      + '</div>'
+      + spacerPick('Spacer', '1')
+      + '<label class="import-note">Gas</label><select data-part="gas" aria-label="Gas">'
+      + '<option value="no"' + (argon === 'no' ? ' selected' : '') + '>Air</option>'
+      + '<option value="yes"' + (argon === 'yes' ? ' selected' : '') + '>Argon</option></select>'
+      + '</div></div>';
   }
   function openMap(data) {
     const rows = (data.unmatched_glass || []).map(name => mapRow('glass', name)).concat((data.unmatched_spacer || []).map(name => mapRow('spacer', name)));
     document.getElementById('map-fields').innerHTML = rows.join('');
     document.getElementById('map-error').style.display = 'none';
+    document.getElementById('map-remember').checked = false;
     document.getElementById('map-modal').classList.add('open');
   }
+  function showBuild(row) {
+    const build = row.querySelector('.map-build').value;
+    row.querySelector('.map-single').hidden = build !== 'single';
+    row.querySelector('.map-igu').hidden = build === 'single';
+    row.querySelector('.map-double').hidden = build === '3';
+    row.querySelector('.map-middle').hidden = build !== '3';
+  }
+  document.getElementById('map-fields').addEventListener('change', (event) => {
+    if (!event.target.classList.contains('map-build')) return;
+    showBuild(event.target.closest('.map-row'));
+  });
   document.getElementById('map-fields').addEventListener('input', (event) => {
     if (!event.target.classList.contains('map-search')) return;
-    const select = event.target.nextElementSibling;
     const query = event.target.value.toLowerCase();
-    Array.from(select.options).forEach(option => {
-      option.hidden = !!(option.value && option.text.toLowerCase().indexOf(query) === -1);
+    event.target.closest('.map-row').querySelectorAll('select.map-product, select.map-choice').forEach(select => {
+      Array.from(select.options).forEach(option => {
+        option.hidden = !!(option.value && option.text.toLowerCase().indexOf(query) === -1);
+      });
     });
   });
+  function picked(scope, part, lite) {
+    const select = scope.querySelector('[data-part="' + part + '"][data-lite="' + lite + '"]');
+    return select ? select.value : '';
+  }
   document.getElementById('map-save').addEventListener('click', async () => {
     const glass = {};
     const spacer = {};
     let missing = false;
-    document.querySelectorAll('.map-choice').forEach(select => {
-      if (!select.value) missing = true;
-      const bucket = select.getAttribute('data-kind') === 'spacer' ? spacer : glass;
-      bucket[select.getAttribute('data-raw')] = select.value;
+    document.querySelectorAll('#map-fields .map-row').forEach(row => {
+      const raw = row.getAttribute('data-raw');
+      if (row.getAttribute('data-kind') === 'spacer') {
+        const select = row.querySelector('.map-choice');
+        if (!select.value) missing = true;
+        spacer[raw] = select.value;
+        return;
+      }
+      const build = row.querySelector('.map-build').value;
+      if (build === 'single') {
+        const scope = row.querySelector('.map-single');
+        const name = picked(scope, 'glass', '1');
+        const temper = picked(scope, 'temper', '1') === 'yes' ? 'yes' : 'n/a';
+        if (!name) missing = true;
+        glass[raw] = temper === 'yes' ? {igu: false, glass: name, temper1: 'yes'} : name;
+        return;
+      }
+      const igu = row.querySelector('.map-igu');
+      const choice = {
+        igu: true,
+        panes: build === '3' ? 3 : 2,
+        argon: (igu.querySelector('[data-part="gas"]') || {}).value === 'yes',
+        glass: picked(igu, 'glass', '1'),
+        temper1: picked(igu, 'temper', '1') === 'yes' ? 'yes' : 'n/a',
+        spacer: picked(igu, 'spacer', '1')
+      };
+      const stack = build === '3' ? igu.querySelector('.map-middle') : igu.querySelector('.map-double');
+      choice.glass2 = picked(stack, 'glass', '2');
+      choice.temper2 = picked(stack, 'temper', '2') === 'yes' ? 'yes' : 'n/a';
+      if (build === '3') {
+        choice.glass3 = picked(stack, 'glass', '3');
+        choice.temper3 = picked(stack, 'temper', '3') === 'yes' ? 'yes' : 'n/a';
+        choice.spacer2 = picked(stack, 'spacer', '2');
+      }
+      if (!choice.glass || !choice.glass2 || !choice.spacer || (build === '3' && (!choice.glass3 || !choice.spacer2))) missing = true;
+      glass[raw] = choice;
     });
     if (missing) {
       const err = document.getElementById('map-error');
@@ -300,6 +404,9 @@
       glass_product: row.querySelector('[data-field=glass]').value,
       glass2_product: (row.querySelector('[data-field=glass2]') || {}).value || '',
       glass3_product: (row.querySelector('[data-field=glass3]') || {}).value || '',
+      temper1: (row.querySelector('[data-field=temper1]') || {}).value || 'n/a',
+      temper2: (row.querySelector('[data-field=temper2]') || {}).value || 'n/a',
+      temper3: (row.querySelector('[data-field=temper3]') || {}).value || 'n/a',
       spacer_product: row.querySelector('[data-field=spacer]').value,
       spacer2_product: (row.querySelector('[data-field=spacer2]') || {}).value || '',
       argon: (row.querySelector('[data-field=argon]') || {}).value || '',
