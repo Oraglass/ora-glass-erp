@@ -90,19 +90,25 @@ def _now():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def remember_link(order_id, invoice_id, by, auto=False, amount=None):
+def remember_link(order_id, invoice_id, by, auto=False, amount=None, reason=None):
     """Remember one link. A second save of the same pair does nothing new.
 
-    When amount is given, the stored line amount for this order is updated.
+    When amount or reason is given, the stored line share for this order is updated.
     """
     rows = load_links()
     for row in rows:
         if row.get('order_id') == order_id and row.get('invoice_id') == invoice_id:
+            changed = False
             if amount is not None:
                 recorded = _money(amount)
                 if row.get('amount') != recorded:
                     row['amount'] = recorded
-                    save_links(rows)
+                    changed = True
+            if reason and row.get('reason') != reason:
+                row['reason'] = reason
+                changed = True
+            if changed:
+                save_links(rows)
             return False
     entry = {
         'order_id': order_id,
@@ -113,6 +119,8 @@ def remember_link(order_id, invoice_id, by, auto=False, amount=None):
     }
     if amount is not None:
         entry['amount'] = _money(amount)
+    if reason:
+        entry['reason'] = reason
     rows.append(entry)
     save_links(rows)
     return True
@@ -121,6 +129,24 @@ def remember_link(order_id, invoice_id, by, auto=False, amount=None):
 def forget_order(order_id):
     rows = [row for row in load_links() if row.get('order_id') != order_id]
     save_links(rows)
+
+
+def reassign_links(source_id, target_id):
+    """Point this placeholder's QuickBooks links at the real order. Does not call QuickBooks."""
+    rows = load_links()
+    taken = {row.get('invoice_id') for row in rows if row.get('order_id') == target_id}
+    kept = []
+    for row in rows:
+        if row.get('order_id') != source_id:
+            kept.append(row)
+            continue
+        if row.get('invoice_id') in taken:
+            continue
+        moved = dict(row)
+        moved['order_id'] = target_id
+        kept.append(moved)
+        taken.add(row.get('invoice_id'))
+    save_links(kept)
 
 
 def invoice_paid(invoice):
@@ -136,10 +162,9 @@ def payment_view(order_id):
     from billing import invoice_balance
     invoices = linked_invoices(order_id)
     payments = load_payments()
-    amounts = {
-        row.get('invoice_id'): row.get('amount')
-        for row in links_for_order(order_id)
-    }
+    link_rows = links_for_order(order_id)
+    amounts = {row.get('invoice_id'): row.get('amount') for row in link_rows}
+    reasons = {row.get('invoice_id'): row.get('reason') or '' for row in link_rows}
     if not invoices:
         return {'pending': True, 'paid': False, 'balance': None, 'invoices': []}
     shown = []
@@ -154,6 +179,7 @@ def payment_view(order_id):
             'total': invoice.get('total'),
             'balance': left,
             'amount': amounts.get(invoice.get('id')),
+            'reason': reasons.get(invoice.get('id')) or '',
             'status': 'paid' if left <= 0.009 else ('partial' if left < float(invoice.get('total') or 0) else 'unpaid'),
             'memo': _memo(invoice),
         })
@@ -235,13 +261,7 @@ def _invoice_lines(invoice):
     return [row for row in rows if isinstance(row, dict)]
 
 
-def _line_matches(order, description):
-    text = str(description or '')
-    if not text.strip():
-        return False
-    project = normalize_job(project_text(order))
-    if len(project) >= 6 and project in normalize_job(text):
-        return True
+def _packing_number_match(order, text):
     for number in packing_numbers(order):
         if len(number) < 6:
             continue
@@ -250,22 +270,13 @@ def _line_matches(order, description):
     return False
 
 
-def _prefer_specific(matches):
-    """A shorter job name inside a longer one does not take that line."""
-    kept = []
-    for order in matches:
-        project = normalize_job(project_text(order))
-        covered = False
-        for other in matches:
-            if other.get('id') == order.get('id'):
-                continue
-            longer = normalize_job(project_text(other))
-            if project and longer and len(longer) > len(project) and project in longer:
-                covered = True
-                break
-        if not covered:
-            kept.append(order)
-    return kept
+def _line_matches(order, description):
+    text = str(description or '')
+    if not text.strip():
+        return False
+    if _job_match(order, text):
+        return True
+    return _packing_number_match(order, text)
 
 
 def has_native_customer_invoice(order):
@@ -293,7 +304,151 @@ def _typed_number_matches(order, invoice):
     return bool(typed & _doc_numbers(invoice))
 
 
-def _candidate_orders(customer_id, issuer):
+_LIST_TOKEN = re.compile(r'(?<![A-Za-z0-9])((?:D|XF)\d{6,})(?![A-Za-z0-9])', re.I)
+
+_TOTALS_SPLIT = (
+    'Split by order totals because packing lists are not uploaded on every order yet. '
+    'The shares are portions of the QuickBooks line, not a currency conversion.'
+)
+_LIST_SPLIT = 'Split by the packing list numbers on the QuickBooks line.'
+_LIST_EXCLUDED = (
+    "This order's packing lists are not on that QuickBooks line, so it takes none of the line amount."
+)
+
+
+def _job_match(order, text):
+    import job_names
+    return job_names.relation(order.get('customer_id'), project_text(order), text) == 'exact'
+
+
+def _possible_match(order, text):
+    import job_names
+    return job_names.relation(order.get('customer_id'), project_text(order), text) == 'possible'
+
+
+def possible_line_rows(invoice, orders=None):
+    """Lines that might be an order, without linking anything."""
+    if not _is_qb_invoice(invoice) or not manual_invoicing_enabled(invoice.get('customer_id')):
+        return []
+    if orders is None:
+        orders = _candidate_orders(invoice.get('customer_id'))
+    number = str(invoice.get('qbo_doc_number') or invoice.get('number') or '').strip()
+    rows = []
+    for line in _invoice_lines(invoice):
+        text = _line_text(line)
+        if not str(text).strip():
+            continue
+        amount = _money(line.get('total') if line.get('total') is not None else line.get('amount'))
+        for order in orders:
+            if not _possible_match(order, text):
+                continue
+            rows.append({
+                'order_id': order.get('id'),
+                'project': project_text(order),
+                'customer_id': invoice.get('customer_id'),
+                'invoice_number': number,
+                'invoice_id': invoice.get('id'),
+                'description': text,
+                'amount': amount,
+                'reason': 'Possible match, confirm?',
+            })
+    return rows
+
+
+def _line_list_tokens(text):
+    found = []
+    seen = set()
+    for match in _LIST_TOKEN.finditer(str(text or '')):
+        token = match.group(1)
+        key = token.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(token)
+    return found
+
+
+def _order_weight(order):
+    return max(_money((order or {}).get('total')), 0.0)
+
+
+def _allocate(amount, orders, weights):
+    """Split a line so the shares sum to it. The last order keeps the remainder."""
+    pairs = sorted(
+        zip(orders, weights),
+        key=lambda pair: (pair[0].get('id') is None, pair[0].get('id') or 0),
+    )
+    usable = []
+    for _order, weight in pairs:
+        try:
+            value = float(weight or 0)
+        except (TypeError, ValueError):
+            value = 0.0
+        usable.append(value if value > 0 else 0.0)
+    if not pairs:
+        return {}
+    if sum(usable) <= 0:
+        usable = [1.0] * len(pairs)
+    total_w = sum(usable)
+    cents = int(round(float(_money(amount)) * 100))
+    shares = {}
+    running = 0
+    for index, (order, weight) in enumerate(zip((pair[0] for pair in pairs), usable)):
+        if index == len(pairs) - 1:
+            share_cents = cents - running
+        else:
+            share_cents = int((cents * weight) / total_w)
+            running += share_cents
+        shares[order.get('id')] = round(share_cents / 100.0, 2)
+    return shares
+
+
+def _split_line(orders, amount, text):
+    """Share one QuickBooks line across every order that matched it.
+
+    Job name alone is enough to link. Packing list numbers on the line change
+    the shares only after every matched order has lists uploaded. Until then
+    the line is split by order totals. One match keeps the whole line.
+    """
+    tokens = {token.casefold() for token in _line_list_tokens(text)}
+    owned = {}
+    for order in orders:
+        numbers = {number.casefold() for number in packing_numbers(order)}
+        owned[order.get('id')] = tokens & numbers
+    if len(orders) == 1:
+        order = orders[0]
+        if _job_match(order, text):
+            reason = 'Matched the job name on the QuickBooks line.'
+        else:
+            reason = 'Matched a packing list number on the QuickBooks line.'
+        return {order.get('id'): _money(amount)}, {order.get('id'): reason}
+    lists_uploaded = all(packing_numbers(order) for order in orders)
+    owners = [order for order in orders if owned.get(order.get('id'))]
+    reasons = {}
+    if lists_uploaded and owners:
+        shares = _allocate(amount, owners, [len(owned[order.get('id')]) for order in owners])
+        for order in orders:
+            oid = order.get('id')
+            prefix = 'Matched the job name.' if _job_match(order, text) else 'Matched a packing list number.'
+            if oid in shares:
+                reasons[oid] = f'{prefix} {_LIST_SPLIT}'
+            else:
+                shares[oid] = 0.0
+                reasons[oid] = f'{prefix} {_LIST_EXCLUDED}'
+        return shares, reasons
+    shares = _allocate(amount, orders, [_order_weight(order) for order in orders])
+    for order in orders:
+        prefix = 'Matched the job name.' if _job_match(order, text) else 'Matched a packing list number.'
+        reasons[order.get('id')] = f'{prefix} {_TOTALS_SPLIT}'
+    return shares, reasons
+
+
+def _candidate_orders(customer_id):
+    """Non-voided orders for this customer. Currency and company do not matter.
+
+    A Canadian order can sit on a US QuickBooks invoice when the job name matches.
+    Approved, made, sent, and delivered orders are all eligible.
+    """
     found = []
     for order in load_orders():
         if not isinstance(order, dict):
@@ -302,7 +457,7 @@ def _candidate_orders(customer_id, issuer):
             continue
         if str(order.get('status') or '') == 'voided':
             continue
-        if books_issuer(order) != (issuer or 'us'):
+        if order.get('legacy'):
             continue
         found.append(order)
     return found
@@ -345,7 +500,12 @@ def _clear_conflict(order, invoice_id):
     return True
 
 
-def _auto_mark(order, invoice, amount):
+def _link_sentence(number, amount, reason):
+    detail = f' {reason}' if reason else ''
+    return f'Linked QuickBooks invoice {number} (${_money(amount):.2f}).{detail} No ERP invoice was created.'
+
+
+def _auto_mark(order, invoice, amount, reason):
     number = str(invoice.get('qbo_doc_number') or invoice.get('number') or '').strip()
     order['qb_manual'] = {
         'at': _now(),
@@ -354,65 +514,132 @@ def _auto_mark(order, invoice, amount):
         'auto': True,
         'amount': _money(amount),
     }
-    label = f'{_money(amount):.2f}'
-    _note_link(
-        order,
-        f'Linked QuickBooks invoice {number} (${label}) from the line description. No ERP invoice was created.',
-    )
+    _note_link(order, _link_sentence(number, amount, reason))
 
 
 def _link_by_lines(invoice):
     """Match each line to orders of a customer who still invoices in QuickBooks.
 
+    A job name matches on its own. Packing lists are not required, and the order
+    can be in another currency or still Approved. Every order that shares that
+    job name is linked. The line amount is split across them.
     Lines with no ERP order are left alone. They are the legacy jobs on the same invoice.
     An order that already has an ERP invoice is flagged and not linked.
     """
+    number = str(invoice.get('qbo_doc_number') or invoice.get('number') or '').strip()
     if not manual_invoicing_enabled(invoice.get('customer_id')):
-        return [], []
-    orders = _candidate_orders(invoice.get('customer_id'), invoice.get('issuer') or 'us')
-    if not orders:
-        return [], []
+        return [], [], [], []
+    orders = _candidate_orders(invoice.get('customer_id'))
     amounts = {}
+    reasons = {}
     matched = {}
+    unmatched = []
+    possible = []
+    blocked = []
     for line in _invoice_lines(invoice):
         text = _line_text(line)
-        hits = _prefer_specific([order for order in orders if _line_matches(order, text)])
+        if not str(text).strip():
+            continue
+        by_job = [order for order in orders if _job_match(order, text)]
+        suggested = [order for order in orders if _possible_match(order, text)]
+        by_list = [
+            order for order in orders
+            if order not in by_job and order not in suggested and _packing_number_match(order, text)
+        ]
         amount = _money(line.get('total') if line.get('total') is not None else line.get('amount'))
+        for order in suggested:
+            possible.append({
+                'order_id': order.get('id'),
+                'project': project_text(order),
+                'customer_id': invoice.get('customer_id'),
+                'invoice_number': number,
+                'invoice_id': invoice.get('id'),
+                'description': text,
+                'amount': amount,
+                'reason': 'Possible match, confirm?',
+            })
+        hits = by_job or ([] if suggested else by_list)
+        if not hits:
+            if suggested:
+                continue
+            unmatched.append({
+                'invoice_number': number,
+                'invoice_id': invoice.get('id'),
+                'description': text,
+                'amount': amount,
+                'reason': 'No order for this customer has this job name or packing list number.',
+            })
+            continue
+        linkable = []
         for order in hits:
+            if has_native_customer_invoice(order) and not _typed_number_matches(order, invoice):
+                blocked.append(order)
+            else:
+                linkable.append(order)
+        if not linkable:
+            continue
+        shares, line_reasons = _split_line(linkable, amount, text)
+        for order in linkable:
             oid = order.get('id')
-            amounts[oid] = round(amounts.get(oid, 0.0) + amount, 2)
+            amounts[oid] = round(amounts.get(oid, 0.0) + shares.get(oid, 0.0), 2)
+            reason = line_reasons.get(oid) or ''
+            if reason and reason not in reasons.setdefault(oid, []):
+                reasons[oid].append(reason)
             matched[oid] = order
-    if not matched:
-        return [], []
     stored = load_orders()
     by_id = {row.get('id'): row for row in stored if isinstance(row, dict)}
     linked = []
     conflicts = []
     dirty = False
-    number = str(invoice.get('qbo_doc_number') or invoice.get('number') or '').strip()
+    seen_blocked = set()
+    for order in blocked:
+        oid = order.get('id')
+        if oid in seen_blocked:
+            continue
+        seen_blocked.add(oid)
+        current = by_id.get(oid)
+        if not isinstance(current, dict):
+            continue
+        if _flag_conflict(current, invoice):
+            dirty = True
+        conflicts.append({
+            'order_id': oid,
+            'project': project_text(current),
+            'invoice_number': number,
+            'invoice_id': invoice.get('id'),
+            'reason': 'Possible double invoice. A QuickBooks line matches this order, and an ERP invoice already exists.',
+        })
+    if not matched:
+        if dirty:
+            save_orders(stored)
+        return [], conflicts, unmatched, possible
+    before = {
+        row.get('order_id'): row.get('amount')
+        for row in load_links()
+        if row.get('invoice_id') == invoice.get('id')
+    }
     for oid, amount in amounts.items():
         current = by_id.get(oid)
         if not isinstance(current, dict):
             continue
-        if has_native_customer_invoice(current) and not _typed_number_matches(current, invoice):
-            if _flag_conflict(current, invoice):
-                dirty = True
-            conflicts.append({
-                'order_id': oid,
-                'project': project_text(current),
-                'invoice_number': number,
-                'invoice_id': invoice.get('id'),
-            })
-            continue
+        reason = ' '.join(reasons.get(oid) or [])
         if _clear_conflict(current, invoice.get('id')):
             dirty = True
-        created = remember_link(oid, invoice.get('id'), 'quickbooks', auto=True, amount=amount)
+        created = remember_link(
+            oid, invoice.get('id'), 'quickbooks', auto=True, amount=amount, reason=reason,
+        )
+        amount_changed = oid in before and _money(before.get(oid)) != _money(amount)
+        manual = current.get('qb_manual') if isinstance(current.get('qb_manual'), dict) else None
         if not is_marked(current):
-            _auto_mark(current, invoice, amount)
+            _auto_mark(current, invoice, amount, reason)
             dirty = True
-        elif created:
-            _note_link(current, f'Linked QuickBooks invoice {number} (${amount:.2f}) from the line description.')
-            dirty = True
+        else:
+            if manual and manual.get('auto') and manual.get('amount') != _money(amount):
+                manual['amount'] = _money(amount)
+                dirty = True
+            if created or amount_changed:
+                _note_link(current, _link_sentence(number, amount, reason))
+                dirty = True
         if created:
             linked.append({
                 'order_id': oid,
@@ -420,10 +647,11 @@ def _link_by_lines(invoice):
                 'invoice_number': number,
                 'invoice_id': invoice.get('id'),
                 'amount': amount,
+                'reason': reason,
             })
     if dirty:
         save_orders(stored)
-    return linked, conflicts
+    return linked, conflicts, unmatched, possible
 
 
 def _link_marked_by_number(invoice):
@@ -441,40 +669,193 @@ def _link_marked_by_number(invoice):
             continue
         if not _typed_number_matches(order, invoice):
             continue
-        if remember_link(order.get('id'), invoice.get('id'), 'quickbooks', auto=True):
+        if any(row.get('invoice_id') == invoice.get('id') for row in links_for_order(order.get('id'))):
+            continue
+        if remember_link(
+            order.get('id'), invoice.get('id'), 'quickbooks', auto=True,
+            reason='Matched the invoice number typed on the order.',
+        ):
             linked.append({
                 'order_id': order.get('id'),
                 'project': project_text(order),
                 'invoice_number': str(invoice.get('qbo_doc_number') or invoice.get('number') or ''),
                 'invoice_id': invoice.get('id'),
                 'amount': None,
+                'reason': 'Matched the invoice number typed on the order.',
             })
     return linked
+
+
+def _voided_name_hits(invoice):
+    """Voided orders whose job name is on a line. They stay unlinked."""
+    if not manual_invoicing_enabled(invoice.get('customer_id')):
+        return []
+    number = str(invoice.get('qbo_doc_number') or invoice.get('number') or '').strip()
+    found = []
+    for order in load_orders():
+        if not isinstance(order, dict):
+            continue
+        if order.get('customer_id') != invoice.get('customer_id'):
+            continue
+        if str(order.get('status') or '') != 'voided':
+            continue
+        for line in _invoice_lines(invoice):
+            if _line_matches(order, _line_text(line)):
+                found.append({
+                    'order_id': order.get('id'),
+                    'project': project_text(order),
+                    'invoice_number': number,
+                    'reason': 'This order is voided, so it was not linked.',
+                })
+                break
+    return found
+
+
+def _unlinked_orders(conflict_ids):
+    """Orders for a manual-QuickBooks customer that no synced line claimed."""
+    qb_customers = set()
+    for invoice in load_invoices():
+        if _is_qb_invoice(invoice) and manual_invoicing_enabled(invoice.get('customer_id')):
+            qb_customers.add(invoice.get('customer_id'))
+    skipped = []
+    for order in load_orders():
+        if not isinstance(order, dict):
+            continue
+        customer_id = order.get('customer_id')
+        if customer_id not in qb_customers:
+            continue
+        order_id = order.get('id')
+        if links_for_order(order_id):
+            continue
+        if order_id in conflict_ids or any(isinstance(row, dict) for row in (order.get('qb_conflicts') or [])):
+            continue
+        if str(order.get('status') or '') == 'voided':
+            continue
+        project = normalize_job(project_text(order))
+        if len(project) < 6 and not packing_numbers(order):
+            reason = 'The job name is too short to match a QuickBooks line, and this order has no packing list number.'
+        else:
+            reason = 'No synced QuickBooks line contains this job name or packing list number.'
+        skipped.append({
+            'order_id': order_id,
+            'project': project_text(order),
+            'reason': reason,
+        })
+    return skipped
+
+
+def _dedupe_rows(rows, key):
+    found = []
+    seen = set()
+    for row in rows or []:
+        marker = row.get(key)
+        if marker in seen:
+            continue
+        seen.add(marker)
+        found.append(row)
+    return found
+
+
+def _match_rows():
+    invoices = {row.get('id'): row for row in load_invoices() if _is_qb_invoice(row)}
+    orders = {row.get('id'): row for row in load_orders() if isinstance(row, dict)}
+    found = []
+    for link in load_links():
+        invoice = invoices.get(link.get('invoice_id'))
+        if not invoice:
+            continue
+        order = orders.get(link.get('order_id')) or {}
+        found.append({
+            'order_id': link.get('order_id'),
+            'project': project_text(order),
+            'invoice_number': str(invoice.get('qbo_doc_number') or invoice.get('number') or ''),
+            'invoice_id': invoice.get('id'),
+            'amount': link.get('amount'),
+            'reason': link.get('reason') or '',
+        })
+    found.sort(key=lambda row: (str(row.get('invoice_number') or ''), row.get('order_id') or 0))
+    return found
+
+
+def _clip(text, limit=80):
+    raw = str(text or '').strip()
+    if len(raw) <= limit:
+        return raw
+    return raw[:limit - 3] + '...'
+
+
+def _report_text(matches, unmatched_lines, skipped, conflicts, possible=None):
+    parts = []
+    if matches:
+        bits = []
+        for row in matches:
+            amount = row.get('amount')
+            money = '' if amount is None else f" ${float(amount):.2f}"
+            why = f" — {row['reason']}" if row.get('reason') else ''
+            bits.append(f"{row.get('project') or row.get('order_id')}{money}{why}")
+        parts.append('Matched ' + '; '.join(bits) + '.')
+    else:
+        parts.append('No QuickBooks links.')
+    if unmatched_lines:
+        bits = [
+            f"{_clip(row.get('description'))} — {row.get('reason')}"
+            for row in unmatched_lines
+        ]
+        parts.append('Not matched: ' + '; '.join(bits) + '.')
+    if skipped:
+        shown = skipped[:8]
+        bits = [f"{row.get('project') or row.get('order_id')} — {row.get('reason')}" for row in shown]
+        extra = len(skipped) - len(shown)
+        more = f'; and {extra} more' if extra else ''
+        parts.append('Not linked: ' + '; '.join(bits) + more + '.')
+    if conflicts:
+        bits = [
+            f"{row.get('project') or row.get('order_id')} — {row.get('reason') or 'Possible double invoice.'}"
+            for row in conflicts
+        ]
+        parts.append('Possible double invoice: ' + '; '.join(bits) + '.')
+    if possible:
+        bits = [
+            f"{row.get('project') or row.get('order_id')} — { _clip(row.get('description')) }"
+            for row in possible
+        ]
+        parts.append('Possible match, confirm? ' + '; '.join(bits) + '.')
+    return ' '.join(parts)
 
 
 def attach_synced_invoice(invoice):
     """Link a synced QuickBooks invoice to this customer's orders. Does not call QuickBooks.
 
     A typed invoice number still links an order that was marked by hand.
-    A line description links an order when it contains that order's job name
-    or one of its packing list numbers, and the customer still uses manual QuickBooks invoicing.
+    A line description links every non-voided order whose job name is on the line,
+    even when that order has no packing list and uses another currency.
+    The customer must still use manual QuickBooks invoicing.
     """
     if not _is_qb_invoice(invoice):
-        return {'linked': [], 'conflicts': []}
-    by_line, conflicts = _link_by_lines(invoice)
+        return {'linked': [], 'conflicts': [], 'unmatched_lines': [], 'skipped_orders': [], 'possible': []}
+    by_line, conflicts, unmatched, possible = _link_by_lines(invoice)
     by_number = _link_marked_by_number(invoice)
     seen = {row.get('order_id') for row in by_line}
     linked = list(by_line)
     for row in by_number:
         if row.get('order_id') not in seen:
             linked.append(row)
-    return {'linked': linked, 'conflicts': conflicts}
+    return {
+        'linked': linked,
+        'conflicts': conflicts,
+        'unmatched_lines': unmatched,
+        'skipped_orders': _voided_name_hits(invoice),
+        'possible': possible,
+    }
 
 
 def recheck_all():
     """Match stored QuickBooks invoices to orders. Does not call QuickBooks."""
     linked = []
     conflicts = []
+    unmatched = []
+    skipped = []
+    possible = []
     checked = 0
     for invoice in load_invoices():
         if not _is_qb_invoice(invoice):
@@ -483,7 +864,25 @@ def recheck_all():
         result = attach_synced_invoice(invoice)
         linked.extend(result.get('linked') or [])
         conflicts.extend(result.get('conflicts') or [])
-    return {'checked': checked, 'linked': linked, 'conflicts': conflicts}
+        unmatched.extend(result.get('unmatched_lines') or [])
+        skipped.extend(result.get('skipped_orders') or [])
+        possible.extend(result.get('possible') or [])
+    conflict_ids = {row.get('order_id') for row in conflicts}
+    skipped.extend(_unlinked_orders(conflict_ids))
+    skipped = _dedupe_rows(skipped, 'order_id')
+    skipped.sort(key=lambda row: row.get('order_id') or 0)
+    conflicts = _dedupe_rows(conflicts, 'order_id')
+    matches = _match_rows()
+    return {
+        'checked': checked,
+        'linked': linked,
+        'conflicts': conflicts,
+        'matches': matches,
+        'unmatched_lines': unmatched,
+        'skipped_orders': skipped,
+        'possible': possible,
+        'report': _report_text(matches, unmatched, skipped, conflicts, possible),
+    }
 
 
 def choices_for_order(order):

@@ -8222,6 +8222,11 @@ def _qb_order_view(order, user):
     line_amounts = [
         row.get('amount') for row in (payment.get('invoices') or []) if row.get('amount') is not None
     ]
+    split_reasons = []
+    for row in payment.get('invoices') or []:
+        reason = str(row.get('reason') or '').strip()
+        if reason and reason not in split_reasons:
+            split_reasons.append(reason)
     conflicts = order.get('qb_conflicts') if isinstance(order.get('qb_conflicts'), list) else []
     return {
         'qb_manual': marked,
@@ -8231,6 +8236,7 @@ def _qb_order_view(order, user):
         'qb_numbers': qb_links.typed_numbers(order) if marked else [],
         'qb_invoices': payment.get('invoices') or [],
         'qb_line_amount': round(sum(float(value) for value in line_amounts), 2) if line_amounts else None,
+        'qb_split_reason': ' '.join(split_reasons),
         'qb_conflicts': conflicts if staff else [],
         'qb_pending': marked and payment.get('pending'),
         'qb_paid': bool(payment.get('paid')),
@@ -10852,15 +10858,22 @@ def _place_parsed_packing(parsed, filename, stored, user, replacing=False):
     hits = packing.candidate_orders(parsed, orders)
     chosen = packing.choose_packing_order(parsed, hits, orders)
     if chosen is None:
+        possible = [] if hits else packing.possible_orders(parsed, orders)
         if len(hits) > 1:
             message = 'More than one order matches this customer and project. Choose the order.'
             reason = 'ambiguous'
+            candidates = hits
+        elif possible:
+            message = 'Possible match, confirm?'
+            reason = 'possible'
+            candidates = possible
         else:
             message = 'No order matches this customer and project.'
             reason = 'no_match'
-        if warnings:
+            candidates = hits
+        if warnings and reason != 'possible':
             message = message + ' ' + ' '.join(warnings)
-        queued = _queue_packing(parsed, filename, stored, user, reason, message, hits)
+        queued = _queue_packing(parsed, filename, stored, user, reason, message, candidates)
         return {'saved': None, 'review': queued}
     order = chosen
     order_stored = _write_packing_file(order.get('id'), filename, _read_packing_file('inbox', stored))
@@ -11716,14 +11729,31 @@ def _legacy_project(parsed):
 
 
 def _find_legacy_job(customer_id, project):
-    import packing
-    key = packing._fold_code(project)
-    if not customer_id or not key:
+    import job_names
+    if not customer_id or not str(project or '').strip():
         return None
     for order in load_orders():
-        if order.get('legacy') and order.get('customer_id') == customer_id and packing._fold_code(order.get('project')) == key:
+        if str(order.get('status') or '').lower() == 'voided':
+            continue
+        if order.get('legacy') and order.get('customer_id') == customer_id and job_names.relation(customer_id, project, order.get('project')) == 'exact':
             return order
     return None
+
+
+def _real_orders_for_job(customer_id, project):
+    """Non-voided ERP orders for this customer that are the same job."""
+    import job_names
+    found = []
+    for order in load_orders():
+        if not isinstance(order, dict) or order.get('legacy'):
+            continue
+        if order.get('customer_id') != customer_id:
+            continue
+        if str(order.get('status') or '').lower() == 'voided':
+            continue
+        if job_names.relation(customer_id, project, order.get('project')) == 'exact':
+            found.append(order)
+    return found
 
 
 def _new_legacy_order(customer_id, customer, project, user):
@@ -11784,6 +11814,42 @@ def _assign_legacy_packing(inbox_id, user, data):
     project = _legacy_project(parsed)
     if not project:
         return json_error('This packing list has no job name to keep as the legacy reference.', 400)
+    real_orders = _real_orders_for_job(customer_id, project)
+    import job_names
+    import packing
+    if not real_orders and packing.possible_orders(parsed, load_orders()):
+        return json_error(
+            'Possible match, confirm? Choose Same job or Different order before creating a placeholder.',
+            400,
+        )
+    if real_orders and not job_names.same_name_set(real_orders, lambda order: order.get('project')):
+        return json_error(
+            'This job matches more than one order. Choose the order. No placeholder was created.',
+            400,
+        )
+    if len(real_orders) > 1:
+        return json_error(
+            'This job is already on more than one order. Choose the order. No placeholder was created.',
+            400,
+        )
+    if len(real_orders) == 1:
+        saved, error = _attach_inbox_to_order(record, real_orders[0], user)
+        if error:
+            return json_error(error, 400)
+        _save_packing_inbox([row for row in inbox if row.get('id') != inbox_id])
+        import packing
+        progress = packing.packing_progress(saved)
+        return jsonify({
+            'order_id': saved.get('id'),
+            'legacy': False,
+            'created': False,
+            'company': saved.get('company') or '',
+            'project': saved.get('project') or '',
+            'pack_status': progress['status'],
+            'pack_status_label': progress['status_label'],
+            'totals': progress['totals'],
+            'unmatched': (saved.get('packing_lists') or [])[-1].get('unmatched') or [],
+        })
     existing = _find_legacy_job(customer_id, project)
     created = existing is None
     if created:
@@ -12436,6 +12502,417 @@ def _link_synced_invoices_for_customer(customer_id):
         if invoice.get('customer_id') != customer_id:
             continue
         qb_links.attach_synced_invoice(invoice)
+
+
+def _parsed_from_packing_entry(order, entry):
+    rows = entry.get('source_rows')
+    if not isinstance(rows, list) or not rows:
+        rows = []
+        for line in (entry.get('lines') or []) + (entry.get('legacy_lines') or []) + (entry.get('ambiguous_lines') or []):
+            if not isinstance(line, dict):
+                continue
+            rows.append({
+                'serial': line.get('serial'),
+                'qty': line.get('qty'),
+                'floor': line.get('floor') or '',
+                'description': line.get('description') or '',
+                'width_in': line.get('width_in'),
+                'height_in': line.get('height_in'),
+                'width_mm': line.get('width_mm'),
+                'height_mm': line.get('height_mm'),
+                'rack': line.get('rack') or '',
+            })
+    return {
+        'number': entry.get('number') or '',
+        'date': entry.get('date') or '',
+        'job': order.get('project') or '',
+        'customer': entry.get('customer') or order.get('company') or '',
+        'project': entry.get('project') or order.get('project') or '',
+        'po': entry.get('po') or '',
+        'rack': entry.get('rack') or '',
+        'rack_name': entry.get('rack_name') or '',
+        'racks': list(entry.get('racks') or []),
+        'weight': entry.get('weight'),
+        'weight_unit': entry.get('weight_unit') or '',
+        'total_pcs': entry.get('total_pcs'),
+        'total_sqft': entry.get('total_sqft'),
+        'rows': rows,
+    }
+
+
+def _copy_packing_file(source_id, entry, target_id):
+    folder = os.path.join(data_dir(), 'packing_files', str(source_id))
+    path = os.path.join(folder, os.path.basename(entry.get('stored') or ''))
+    if not entry.get('stored') or not os.path.isfile(path):
+        return ''
+    with open(path, 'rb') as handle:
+        payload = handle.read()
+    return _write_packing_file(target_id, entry.get('filename') or entry.get('number') or 'packing-list', payload)
+
+
+def _duplicate_move_summary(order):
+    import packing
+    import qb_links
+    lists = []
+    racks = []
+    for entry in order.get('packing_lists') or []:
+        if not isinstance(entry, dict) or not entry.get('current', True):
+            continue
+        number = str(entry.get('number') or '').strip()
+        if number and number not in lists:
+            lists.append(number)
+        for rack in list(entry.get('racks') or []) + [entry.get('rack')]:
+            label = str(rack or '').strip()
+            if label and label not in racks:
+                racks.append(label)
+    progress = packing.packing_progress(order)
+    manual = order.get('qb_manual') if isinstance(order.get('qb_manual'), dict) else {}
+    return {
+        'packing_lists': lists,
+        'packed_qty': (progress.get('totals') or {}).get('packed') or 0,
+        'racks': racks,
+        'qb_invoiced': bool(manual.get('at')),
+        'qb_numbers': qb_links.typed_numbers(order) if manual.get('at') else [],
+    }
+
+
+def _order_match_row(legacy, real):
+    import job_names
+    row = {
+        'kind': 'order',
+        'legacy_id': legacy.get('id'),
+        'legacy_project': legacy.get('project') or '',
+        'legacy_status': legacy.get('status') or '',
+        'order_id': real.get('id'),
+        'project': real.get('project') or '',
+        'order_status': real.get('status') or '',
+        'company': real.get('company') or legacy.get('company') or '',
+        'customer_id': legacy.get('customer_id') or '',
+        'reason': job_names.describe(legacy.get('project')),
+    }
+    row.update(_duplicate_move_summary(legacy))
+    return row
+
+
+def duplicate_order_rows():
+    """Legacy placeholders beside the real order. Exact names can be merged.
+
+    An extra or different word is only a possible match. A remembered
+    Different order answer is left out. Nothing is merged here.
+    """
+    import job_names
+    pairs = []
+    ambiguous = []
+    possible = []
+    orders = [row for row in load_orders() if isinstance(row, dict)]
+    for legacy in orders:
+        if not legacy.get('legacy') or str(legacy.get('status') or '').lower() == 'voided':
+            continue
+        exact = []
+        maybe = []
+        for real in orders:
+            if real.get('legacy') or real.get('customer_id') != legacy.get('customer_id'):
+                continue
+            if str(real.get('status') or '').lower() == 'voided':
+                continue
+            level = job_names.relation(legacy.get('customer_id'), legacy.get('project'), real.get('project'))
+            if level == 'exact':
+                exact.append(real)
+            elif level == 'possible':
+                maybe.append(real)
+        if len(exact) == 1:
+            pairs.append(_order_match_row(legacy, exact[0]))
+        elif len(exact) > 1:
+            ambiguous.append({
+                'legacy_id': legacy.get('id'),
+                'legacy_project': legacy.get('project') or '',
+                'legacy_status': legacy.get('status') or '',
+                'company': legacy.get('company') or '',
+                'reason': 'This job matches more than one order. Nothing is merged until someone chooses.',
+                'matches': [
+                    {'order_id': item.get('id'), 'project': item.get('project') or '', 'status': item.get('status') or ''}
+                    for item in exact
+                ],
+            })
+        for real in maybe:
+            row = _order_match_row(legacy, real)
+            row['reason'] = 'Possible match, confirm?'
+            possible.append(row)
+    pairs.sort(key=lambda row: row.get('legacy_id') or 0)
+    ambiguous.sort(key=lambda row: row.get('legacy_id') or 0)
+    possible.sort(key=lambda row: (row.get('legacy_id') or 0, row.get('order_id') or 0))
+    possible.extend(_quickbooks_possible_rows())
+    return pairs, ambiguous, possible
+
+
+def _quickbooks_possible_rows():
+    """QuickBooks lines that share a job code but not every name word. Nothing is linked."""
+    import qb_links
+    rows = []
+    seen = set()
+    for invoice in load_invoices():
+        for item in qb_links.possible_line_rows(invoice):
+            marker = (item.get('invoice_id'), item.get('order_id'), item.get('description'))
+            if marker in seen:
+                continue
+            seen.add(marker)
+            rows.append({
+                'kind': 'quickbooks',
+                'order_id': item.get('order_id'),
+                'project': item.get('project') or '',
+                'customer_id': item.get('customer_id') or '',
+                'invoice_id': item.get('invoice_id'),
+                'invoice_number': item.get('invoice_number') or '',
+                'description': item.get('description') or '',
+                'amount': item.get('amount'),
+                'reason': 'Possible match, confirm?',
+            })
+    return rows
+
+
+def merge_legacy_into(legacy_id, target_id, user):
+    """Move a confirmed placeholder onto the real order, then void the placeholder.
+
+    QuickBooks is not called. Packed and back-order quantities are read again
+    from the lists that moved.
+    """
+    orders = load_orders()
+    legacy = next((row for row in orders if row.get('id') == legacy_id), None)
+    target = next((row for row in orders if row.get('id') == target_id), None)
+    if not legacy or not target:
+        return None, 'Not found'
+    if not legacy.get('legacy'):
+        return None, 'Only a legacy placeholder can be merged.'
+    if target.get('legacy'):
+        return None, 'Choose the real order, not another placeholder.'
+    if legacy.get('customer_id') != target.get('customer_id'):
+        return None, 'That order belongs to a different customer.'
+    if str(legacy.get('status') or '').lower() == 'voided':
+        return None, 'That placeholder is already voided.'
+    import job_names
+    level = job_names.compare(legacy.get('project'), target.get('project'))
+    if level not in {'exact', 'possible'}:
+        return None, 'Those orders are not the same job.'
+    if job_names.relation(legacy.get('customer_id'), legacy.get('project'), target.get('project')) == '':
+        return None, 'These were marked as different orders.'
+    if level == 'exact':
+        reals = _real_orders_for_job(legacy.get('customer_id'), legacy.get('project'))
+        if len(reals) != 1 or reals[0].get('id') != target_id:
+            return None, 'This job matches more than one order. Nothing was merged.'
+    lists = [row for row in (legacy.get('packing_lists') or []) if isinstance(row, dict) and row.get('current', True)]
+
+    def add(current):
+        for entry in lists:
+            stored = _copy_packing_file(legacy_id, entry, target_id)
+            parsed = _parsed_from_packing_entry(legacy, entry)
+            _attach_packing_list(current, parsed, user, entry.get('filename') or '', stored)
+        shipments = list(current.get('shipments') or [])
+        next_id = max([int(row.get('id') or 0) for row in shipments] or [0]) + 1
+        for shipment in legacy.get('shipments') or []:
+            if not isinstance(shipment, dict):
+                continue
+            row = dict(shipment)
+            row['id'] = next_id
+            next_id += 1
+            shipments.append(row)
+        current['shipments'] = shipments
+        manual = legacy.get('qb_manual') if isinstance(legacy.get('qb_manual'), dict) else None
+        marked = isinstance(current.get('qb_manual'), dict) and current['qb_manual'].get('at')
+        if manual and manual.get('at') and not marked:
+            current['qb_manual'] = dict(manual)
+        numbers = ', '.join(
+            str(entry.get('number') or entry.get('rack') or '')
+            for entry in lists if entry.get('number') or entry.get('rack')
+        )
+        _stamp_log(current, user, [{
+            'field': 'order',
+            'new': (
+                f'Merged legacy order {legacy_id} ({legacy.get("project") or ""}) into this order. '
+                f'Moved packing lists {numbers or "none"}, packed pieces, rack contents, and the QuickBooks link. '
+                'The placeholder was voided. Nothing was written to QuickBooks.'
+            ),
+        }])
+        return current, None
+
+    saved, error = update_order(target_id, add)
+    if error:
+        return None, error
+    import qb_links
+    qb_links.reassign_links(legacy_id, target_id)
+
+    def void_legacy(current):
+        updated = dict(current)
+        updated['status'] = 'voided'
+        updated['void_reason'] = f'Merged into order {target_id}.'
+        updated['voided_by'] = user.get('email') or ''
+        updated['voided_at'] = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        updated['packing_lists'] = []
+        updated['shipments'] = []
+        updated['qb_manual'] = None
+        updated['pack_status'] = ''
+        _stamp_log(updated, user, [{
+            'field': 'status',
+            'old': current.get('status') or '',
+            'new': f'Voided. Merged into order {target_id}.',
+        }])
+        return updated, None
+
+    update_order(legacy_id, void_legacy)
+    import racks as rack_book
+    left = next((row for row in load_orders() if row.get('id') == legacy_id), None)
+    fresh = next((row for row in load_orders() if row.get('id') == target_id), saved)
+    if left:
+        rack_book.sync_order_racks(left, user)
+    if fresh:
+        rack_book.sync_order_racks(fresh, user)
+    return fresh, None
+
+
+@app.route('/api/orders/duplicates', methods=['GET'])
+@module_required('orders')
+def list_duplicate_orders():
+    """Preview legacy placeholders that repeat a real order. Nothing is merged."""
+    user = current_user()
+    if user.get('role') != 'admin':
+        return json_error('Only an administrator can review duplicate orders.', 403)
+    pairs, ambiguous, possible = duplicate_order_rows()
+    return jsonify({'pairs': pairs, 'ambiguous': ambiguous, 'possible': possible})
+
+
+@app.route('/api/orders/job-decisions', methods=['POST'])
+@module_required('orders')
+def decide_job_name():
+    """Confirm that an extra word is the same job, or remember that it is not.
+
+    Nothing is written to QuickBooks.
+    """
+    user = current_user()
+    if user.get('role') != 'admin':
+        return json_error('Only an administrator can confirm a job name.', 403)
+    data = json_body() or {}
+    if not data.get('confirm'):
+        return json_error('Confirm before answering the job question.', 400)
+    decision = str(data.get('decision') or '')
+    if decision not in {'same', 'different'}:
+        return json_error('Choose Same job or Different order.', 400)
+    import job_names
+    customer_id = clean_text(data.get('customer_id'), 80)
+    left = str(data.get('left') or '')
+    right = str(data.get('right') or '')
+    legacy_id = data.get('legacy_id')
+    order_id = data.get('order_id')
+    orders = load_orders()
+    if legacy_id not in (None, ''):
+        legacy = next((row for row in orders if row.get('id') == int(legacy_id)), None)
+        if legacy:
+            left = left or legacy.get('project') or ''
+            customer_id = customer_id or legacy.get('customer_id') or ''
+    if order_id not in (None, ''):
+        target = next((row for row in orders if row.get('id') == int(order_id)), None)
+        if target:
+            right = right or target.get('project') or ''
+            customer_id = customer_id or target.get('customer_id') or ''
+    if not customer_id or not left or not right:
+        return json_error('Choose the two job names.', 400)
+    job_names.remember_decision(customer_id, left, right, decision, user)
+    if decision == 'different':
+        _drop_possible_candidate(data.get('inbox_id'), order_id)
+    elif legacy_id not in (None, '') and order_id not in (None, ''):
+        saved, error = merge_legacy_into(int(legacy_id), int(order_id), user)
+        if error:
+            return json_error(error, 404 if error == 'Not found' else 400)
+    elif data.get('inbox_id') not in (None, '') and order_id not in (None, ''):
+        error = _assign_inbox_to_order(int(data.get('inbox_id')), int(order_id), user)
+        if error:
+            return json_error(error, 400)
+    if decision == 'same':
+        import qb_links
+        qb_links.recheck_all()
+    pairs, ambiguous, possible = duplicate_order_rows()
+    return jsonify({'decision': decision, 'pairs': pairs, 'ambiguous': ambiguous, 'possible': possible})
+
+
+def _assign_inbox_to_order(inbox_id, order_id, user):
+    inbox = _load_packing_inbox()
+    record = next((row for row in inbox if row.get('id') == inbox_id), None)
+    order = next((row for row in load_orders() if row.get('id') == order_id), None)
+    if not record or not order:
+        return 'Not found'
+    saved, error = _attach_inbox_to_order(record, order, user)
+    if error:
+        return error
+    _save_packing_inbox([row for row in inbox if row.get('id') != inbox_id])
+    return None
+
+
+def _drop_possible_candidate(inbox_id, order_id):
+    if inbox_id in (None, '') or order_id in (None, ''):
+        return
+    try:
+        inbox_id = int(inbox_id)
+        order_id = int(order_id)
+    except (TypeError, ValueError):
+        return
+    rows = _load_packing_inbox()
+    for row in rows:
+        if row.get('id') != inbox_id:
+            continue
+        row['candidates'] = [
+            item for item in (row.get('candidates') or [])
+            if item.get('id') != order_id
+        ]
+        if row.get('reason') == 'possible' and not row['candidates']:
+            row['reason'] = 'no_match'
+            row['message'] = 'No order matches this customer and project.'
+    _save_packing_inbox(rows)
+
+
+@app.route('/api/orders/duplicates/merge', methods=['POST'])
+@module_required('orders')
+def merge_duplicate_order():
+    """Merge one confirmed placeholder into its real order. Does not call QuickBooks."""
+    user = current_user()
+    if user.get('role') != 'admin':
+        return json_error('Only an administrator can merge duplicate orders.', 403)
+    data = json_body() or {}
+    if not data.get('confirm'):
+        return json_error('Confirm before merging a duplicate order.', 400)
+    try:
+        legacy_id = int(data.get('legacy_id'))
+        order_id = int(data.get('order_id'))
+    except (TypeError, ValueError):
+        return json_error('Choose the placeholder and the real order.', 400)
+    saved, error = merge_legacy_into(legacy_id, order_id, user)
+    if error:
+        return json_error(error, 404 if error == 'Not found' else 400)
+    pairs, ambiguous, possible = duplicate_order_rows()
+    return jsonify({
+        'order_id': saved.get('id'),
+        'legacy_id': legacy_id,
+        'pairs': pairs,
+        'ambiguous': ambiguous,
+        'possible': possible,
+    })
+
+
+@app.route('/api/orders/duplicates/merge-all', methods=['POST'])
+@module_required('orders')
+def merge_all_duplicate_orders():
+    """Merge every unambiguous pair. Ambiguous jobs stay for someone to choose."""
+    user = current_user()
+    if user.get('role') != 'admin':
+        return json_error('Only an administrator can merge duplicate orders.', 403)
+    data = json_body() or {}
+    if not data.get('confirm'):
+        return json_error('Confirm before merging duplicate orders.', 400)
+    merged = []
+    for pair in duplicate_order_rows()[0]:
+        saved, error = merge_legacy_into(pair['legacy_id'], pair['order_id'], user)
+        if error:
+            return json_error(error, 400)
+        merged.append({'legacy_id': pair['legacy_id'], 'order_id': saved.get('id')})
+    pairs, ambiguous, possible = duplicate_order_rows()
+    return jsonify({'merged': merged, 'pairs': pairs, 'ambiguous': ambiguous, 'possible': possible})
 
 
 @app.route('/api/orders/quickbooks-links/recheck', methods=['POST'])
@@ -13351,9 +13828,16 @@ def _present_invoice(invoice, payments):
         })
     view['linked_orders'] = linked
     if linked:
-        view['linked_label'] = ', '.join(
-            row['project'] or row['number'] for row in linked
-        )
+        labels = []
+        seen = set()
+        for row in linked:
+            label = row['project'] or row['number']
+            key = str(label or '').casefold()
+            if not label or key in seen:
+                continue
+            seen.add(key)
+            labels.append(label)
+        view['linked_label'] = ', '.join(labels)
     view['shipment_notes'] = _printed_shipment_note(invoice.get('shipment_notes'))
     view.pop('price_addon_percent', None)
     view['doc_type'] = document_type(invoice)

@@ -281,14 +281,15 @@ def _inv_0057_qbo_row():
     }
 
 
-def _job(order_id, project, customer_id='open-windows', packing=None, issuer='us', currency='usd'):
+def _job(order_id, project, customer_id='open-windows', packing=None, issuer='us', currency='usd', status='made', total=500):
     company = 'Open Windows Inc' if customer_id == 'open-windows' else 'Harbor Glass'
-    _order(order_id=order_id, project=project, customer_id=customer_id, status='made')
+    _order(order_id=order_id, project=project, customer_id=customer_id, status=status)
     orders = load_orders()
     row = next(item for item in orders if item.get('id') == order_id)
     row['company'] = company
     row['issuer'] = issuer
     row['currency'] = currency
+    row['total'] = total
     row['packing_lists'] = [
         {'id': index + 1, 'number': number, 'current': True, 'lines': []}
         for index, number in enumerate(packing or [])
@@ -353,9 +354,10 @@ def test_inv_0057_links_erp_jobs_and_leaves_legacy_lines(client, monkeypatch):
     assert triple['invoice_state'] == 'invoiced'
     assert triple['qb_marked_by'] == 'QuickBooks sync'
     assert triple['qb_numbers'] == ['INV-0057']
-    assert triple['qb_line_amount'] == 12115.48
+    assert triple['qb_line_amount'] == 6057.74
     assert triple['qb_invoices'][0]['number'] == 'INV-0057'
-    assert triple['qb_invoices'][0]['amount'] == 12115.48
+    assert triple['qb_invoices'][0]['amount'] == 6057.74
+    assert 'order totals' in triple['qb_split_reason'].lower()
     assert triple['qb_pending'] is False
     assert derek['qb_line_amount'] == 518.75
     assert derek['invoice_state'] == 'invoiced'
@@ -366,12 +368,18 @@ def test_inv_0057_links_erp_jobs_and_leaves_legacy_lines(client, monkeypatch):
     assert jacken['qb_invoices'] == []
     assert jacken['qb_conflicts'][0]['number'] == 'INV-0057'
     assert 'double invoice' in jacken['qb_conflicts'][0]['reason'].lower()
-    for order_id in (25, 26, 28, 29):
+    cad = client.get('/api/orders/28').get_json()
+    assert cad['invoice_state'] == 'invoiced'
+    assert cad['qb_line_amount'] == 6057.74
+    assert 'order totals' in cad['qb_split_reason'].lower()
+    assert round(triple['qb_line_amount'] + cad['qb_line_amount'], 2) == 12115.48
+    for order_id in (25, 26, 29):
         untouched = client.get('/api/orders/' + str(order_id)).get_json()
         assert untouched['qb_manual'] is False
         assert untouched['qb_invoices'] == []
     listed = client.get('/api/invoices?customer_id=open-windows&issuer=us').get_json()
     label = next(item for item in listed if item['number'] == 'INV-0057')['linked_label']
+    assert label.count('AF17.0359.VLD.vlad.Triple G') == 1
     assert 'AF17.0359.VLD.vlad.Triple G' in label
     assert 'af30 0019 stv 0 derek' in label
     assert 'Shop samples job' in label
@@ -400,6 +408,117 @@ def test_inv_0057_links_erp_jobs_and_leaves_legacy_lines(client, monkeypatch):
     client.post('/logout')
     assert login(client, 'buyer@open.example').status_code == 302
     assert client.post('/api/orders/quickbooks-links/recheck', json={'confirm': True}).status_code == 403
+
+
+def _store_inv_0057():
+    row = _inv_0057_qbo_row()
+    parsed, _tax = quickbooks._qbo_sales_lines(row)
+    return append_invoice({
+        'doc_type': 'invoice', 'kind': 'customer', 'source': 'quickbooks', 'qbo_origin': True,
+        'imported': True, 'issuer': 'us', 'customer_id': 'open-windows', 'company': 'Open Windows Inc',
+        'number': 'INV-0057', 'qbo_doc_number': 'INV-0057', 'qbo_id': '57', 'qbo_sync': 'synced',
+        'currency': 'usd', 'project': '', 'customer_memo': quickbooks._customer_memo(row),
+        'lines': parsed, 'items': parsed, 'total': 17533.40, 'balance': 17533.40,
+        'voided': False, 'invoice_date': '2026-12-11', 'due_date': '2027-01-10',
+        'payment_terms': 'Net 30',
+    })
+
+
+def _change_notes(order):
+    notes = []
+    for entry in order.get('changelog') or []:
+        for change in entry.get('changes') or []:
+            notes.append(str(change.get('new') or ''))
+    return notes
+
+
+def test_triple_g_orders_link_by_job_name_without_packing_lists(client, monkeypatch):
+    """Two Approved Canadian orders share one job name and have no packing lists.
+
+    INV-0057 line 1 still links both of them. The USD line is split by the order
+    totals until the packing lists D261018002 and D261124008 are uploaded.
+    """
+    from storage import load_customers, save_customers
+    pushed = []
+    monkeypatch.setattr(quickbooks, 'push_document_id', lambda *_args, **_kwargs: pushed.append('push'))
+    monkeypatch.setattr(quickbooks, 'push_document', lambda *_args, **_kwargs: pushed.append('push'))
+    _users(client)
+    customers = load_customers()
+    customers['open-windows']['name'] = 'Open Windows Inc'
+    customers['open-windows']['qb_manual_invoicing'] = True
+    save_customers(customers)
+    project = 'AF17.0359.VLD.vlad.Triple G'
+    _job(5, project, issuer='ca', currency='cad', status='approved', total=11444.14, packing=[])
+    _job(6, project, issuer='ca', currency='cad', status='made', total=5722.07, packing=[])
+    _job(7, project, issuer='ca', currency='cad', status='voided', total=1000, packing=[])
+    _job(22, 'AF30.0019.STV.0.Derek', issuer='ca', currency='cad', status='sent', total=900, packing=[])
+    _store_inv_0057()
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    assert pushed == []
+    first = client.get('/api/orders/5').get_json()
+    second = client.get('/api/orders/6').get_json()
+    derek = client.get('/api/orders/22').get_json()
+    voided = client.get('/api/orders/7').get_json()
+    assert first['status'] == 'approved'
+    assert first['packing_lists'] == [] or first.get('packing_lists') in (None, [])
+    assert first['invoice_state'] == 'invoiced'
+    assert second['invoice_state'] == 'invoiced'
+    assert derek['invoice_state'] == 'invoiced'
+    assert voided['qb_manual'] is False
+    assert voided['qb_invoices'] == []
+    line = 12115.48
+    weight = 11444.14 + 5722.07
+    cents = int(round(line * 100))
+    share_first = int((cents * 11444.14) / weight) / 100
+    share_second = round(line - share_first, 2)
+    assert first['qb_line_amount'] == share_first
+    assert second['qb_line_amount'] == share_second
+    assert round(first['qb_line_amount'] + second['qb_line_amount'], 2) == line
+    assert first['qb_line_amount'] > second['qb_line_amount']
+    assert first['qb_line_amount'] != 11444.14
+    assert 'order totals' in first['qb_split_reason'].lower()
+    assert 'packing lists are not uploaded' in first['qb_split_reason'].lower()
+    assert 'not a currency conversion' in first['qb_split_reason'].lower()
+    assert any('order totals' in note.lower() for note in _change_notes(first))
+    assert derek['qb_line_amount'] == 518.75
+    assert derek['qb_split_reason'] == 'Matched the job name on the QuickBooks line.'
+    listed = client.get('/api/invoices?customer_id=open-windows&issuer=us').get_json()
+    label = next(item for item in listed if item['number'] == 'INV-0057')['linked_label']
+    assert label.count(project) == 1
+    assert 'AF30.0019.STV.0.Derek' in label
+    report = client.post('/api/orders/quickbooks-links/recheck', json={'confirm': True})
+    assert report.status_code == 200, report.get_json()
+    body = report.get_json()
+    assert body['linked'] == []
+    triple = [row for row in body['matches'] if row['project'] == project]
+    assert {row['order_id'] for row in triple} == {5, 6}
+    assert round(sum(row['amount'] for row in triple), 2) == line
+    assert all('order totals' in row['reason'].lower() for row in triple)
+    samples = [row for row in body['unmatched_lines'] if 'SAMPELS' in row['description']]
+    assert samples
+    assert 'job name' in samples[0]['reason'].lower()
+    void_row = next(row for row in body['skipped_orders'] if row['order_id'] == 7)
+    assert 'voided' in void_row['reason'].lower()
+    assert project in body['report']
+    assert 'SAMPELS' in body['report']
+    assert 'voided' in body['report'].lower()
+    orders = load_orders()
+    for order_id, number in ((5, 'D261018002'), (6, 'D261124008')):
+        row = next(item for item in orders if item.get('id') == order_id)
+        row['packing_lists'] = [{'id': 1, 'number': number, 'current': True, 'lines': []}]
+    save_orders(orders)
+    again = client.post('/api/orders/quickbooks-links/recheck', json={'confirm': True})
+    assert again.status_code == 200, again.get_json()
+    split = {row['order_id']: row for row in again.get_json()['matches'] if row['project'] == project}
+    assert split[5]['amount'] == 6057.74
+    assert split[6]['amount'] == 6057.74
+    assert 'packing list numbers' in split[5]['reason'].lower()
+    refreshed = client.get('/api/orders/5').get_json()
+    notes = _change_notes(refreshed)
+    assert any('order totals' in note.lower() for note in notes)
+    assert any('packing list numbers' in note.lower() for note in notes)
+    assert derek['qb_line_amount'] == client.get('/api/orders/22').get_json()['qb_line_amount']
+    assert pushed == []
 
 
 def test_a_quickbooks_sync_links_a_matching_line_without_writing_back(client, monkeypatch):
