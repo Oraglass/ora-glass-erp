@@ -7762,6 +7762,7 @@ def filter_quote_rows(quotes):
 
 def filter_order_rows(orders):
     customer_id = clean_text(request.args.get('customer_id'), 80)
+    project = clean_text(request.args.get('project'), 200).casefold()
     date_from = _query_date('from')
     date_to = _query_date('to')
     sort = clean_text(request.args.get('sort'), 20)
@@ -7769,6 +7770,10 @@ def filter_order_rows(orders):
     for order in orders:
         if customer_id and order.get('customer_id') != customer_id:
             continue
+        if project:
+            name = str(order.get('project') or order.get('job') or '').casefold()
+            if project not in name:
+                continue
         day = order_day(order)
         if date_from and day < date_from:
             continue
@@ -7917,6 +7922,29 @@ def order_customer_choices():
         })
     rows.sort(key=lambda row: (row['name'].lower(), row['id']))
     return jsonify(rows)
+
+
+@app.route('/api/order-projects', methods=['GET'])
+@module_required('orders')
+def order_project_choices():
+    """Job names the viewer can filter by. A customer only sees their own."""
+    user = current_user()
+    customer_id = clean_text(request.args.get('customer_id'), 80)
+    if user.get('role') == 'customer':
+        customer_id = user.get('customer_id') or ''
+    found = []
+    seen = set()
+    for order in orders_visible_to(user, load_orders()):
+        if customer_id and order.get('customer_id') != customer_id:
+            continue
+        project = str(order.get('project') or order.get('job') or '').strip()
+        key = project.casefold()
+        if not project or key in seen:
+            continue
+        seen.add(key)
+        found.append(project)
+    found.sort(key=str.casefold)
+    return jsonify(found)
 
 
 def _order_prices_visible(user):

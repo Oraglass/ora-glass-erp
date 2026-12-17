@@ -36,9 +36,12 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#f5f5f5}
 .more>summary::-webkit-details-marker{display:none}
 .more-menu{position:absolute;z-index:4;left:0;top:calc(100% + 4px);background:#fff;border:1px solid #ddd;border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;min-width:220px}
 .card{background:white;border-radius:8px;padding:20px}
-.filters{display:flex;gap:8px;margin:8px 0 10px;flex-wrap:wrap;align-items:center}
-.filters select,.filters input{padding:6px 8px;border:1px solid #ddd;border-radius:4px;font-size:12px;max-width:16rem}
+.filters{display:flex;gap:8px;margin:8px 0 10px;flex-wrap:nowrap;align-items:center}
+.filters select,.filters input{padding:6px 8px;border:1px solid #ddd;border-radius:4px;font-size:12px;max-width:11rem}
+.filters input[type="date"]{max-width:9.2rem}
+.filters .project-filter{width:12rem;max-width:14rem}
 .filters .btn{padding:6px 12px;font-size:12px}
+@media (max-width: 1100px){.filters{flex-wrap:wrap}}
 .edit-grid input,.edit-grid select,textarea{padding:8px;border:1px solid #ddd;border-radius:4px;font-size:13px}
 .combine-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 10px}
 .combine-bar .note{margin:0;font-size:12px;line-height:1.35}
@@ -201,6 +204,8 @@ details.section > summary h3{display:inline}
 <option value="total_asc">Total low to high</option>
 </select>
 {% endif %}
+<input id="order-project-filter" class="project-filter" list="order-project-options" placeholder="Project" aria-label="Project" autocomplete="off">
+<datalist id="order-project-options"></datalist>
 <select id="order-status" aria-label="Status">
 <option value="">All statuses</option>
 <option value="submitted">Submitted - awaiting Ora Glass review</option>
@@ -1713,6 +1718,8 @@ function orderQuery() {
     if (to) params.set('to', to);
     if (sort) params.set('sort', sort);
   }
+  const project = document.getElementById('order-project-filter');
+  if (project && project.value.trim()) params.set('project', project.value.trim());
   const status = document.getElementById('order-status').value;
   if (status) params.set('status', status);
   const invoice = document.getElementById('order-invoice');
@@ -1732,6 +1739,27 @@ async function loadCustomers() {
     return '<option value="' + esc(row.id) + '">' + esc(label) + '</option>';
   }).join('');
   if (rows.some(row => row.id === current)) select.value = current;
+}
+async function loadProjectOptions() {
+  const list = document.getElementById('order-project-options');
+  if (!list) return;
+  const params = new URLSearchParams();
+  const customer = document.getElementById('order-customer');
+  if (customer && customer.value) params.set('customer_id', customer.value);
+  const res = await fetch('/api/order-projects' + (params.toString() ? '?' + params.toString() : ''));
+  if (!res.ok) return;
+  const names = await res.json();
+  list.innerHTML = (names || []).map(name => '<option value="' + esc(name) + '"></option>').join('');
+}
+function rememberFilters() {
+  if (FOCUS) return;
+  const query = orderQuery().toString();
+  const next = window.location.pathname + (query ? '?' + query : '');
+  if (next !== window.location.pathname + window.location.search) history.replaceState(null, '', next);
+}
+function applyFilters() {
+  rememberFilters();
+  return load();
 }
 function packingDiff(preview) {
   const diff = (preview || {}).differences || {};
@@ -1928,7 +1956,9 @@ async function load() {
   loadQbPending(orders);
 }
 const orderFilter = document.getElementById('order-filter');
-if (orderFilter) orderFilter.addEventListener('click', load);
+if (orderFilter) orderFilter.addEventListener('click', applyFilters);
+const orderCustomer = document.getElementById('order-customer');
+if (orderCustomer) orderCustomer.addEventListener('change', () => loadProjectOptions());
 const combinedIntercompany = document.getElementById('combined-intercompany');
 if (combinedIntercompany) combinedIntercompany.addEventListener('click', async () => {
   const ids = Array.from(document.querySelectorAll('[data-combine]:checked')).map(box => Number(box.getAttribute('data-combine')));
@@ -2185,11 +2215,11 @@ if (packingForm) {
   });
 }
 const orderSort = document.getElementById('order-sort');
-if (orderSort) orderSort.addEventListener('change', load);
+if (orderSort) orderSort.addEventListener('change', applyFilters);
 const orderStatus = document.getElementById('order-status');
-if (orderStatus) orderStatus.addEventListener('change', load);
+if (orderStatus) orderStatus.addEventListener('change', applyFilters);
 const orderInvoice = document.getElementById('order-invoice');
-if (orderInvoice) orderInvoice.addEventListener('change', load);
+if (orderInvoice) orderInvoice.addEventListener('change', applyFilters);
 const editor = document.getElementById('order-editor');
 if (editor) {
   window.addEventListener('resize', () => {
@@ -2293,10 +2323,19 @@ if (editor) {
   document.getElementById('save-order').addEventListener('click', saveOrder);
   document.getElementById('cancel-edit').addEventListener('click', () => { editor.hidden = true; });
 }
-const initialStatus = new URLSearchParams(window.location.search).get('status');
-if (initialStatus) {
-  const statusSelect = document.getElementById('order-status');
-  if (statusSelect) statusSelect.value = initialStatus;
+function restoreFilters() {
+  const params = new URLSearchParams(window.location.search);
+  const set = (id, key) => {
+    const field = document.getElementById(id);
+    if (field && params.has(key)) field.value = params.get(key);
+  };
+  set('order-customer', 'customer_id');
+  set('order-from', 'from');
+  set('order-to', 'to');
+  set('order-sort', 'sort');
+  set('order-project-filter', 'project');
+  set('order-status', 'status');
+  set('order-invoice', 'invoice');
 }
 function duplicateMoveText(row) {
   const lists = (row.packing_lists || []).join(', ') || 'none';
@@ -2382,7 +2421,8 @@ async function mergeDuplicates(button) {
   await loadDuplicates();
   if (typeof load === 'function') load();
 }
-loadCustomers().then(() => { load(); loadDuplicates(); });
+restoreFilters();
+loadCustomers().then(() => loadProjectOptions().then(() => { load(); loadDuplicates(); }));
 </script>
 {% if staff_view %}
 <script>
