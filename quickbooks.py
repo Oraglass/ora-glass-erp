@@ -2341,10 +2341,53 @@ def suggested_tax_code(province, tax_exempt=False):
     return ''
 
 
-def resolve_canada_tax(customer, ship_province=None):
-    """Sales tax for a Canada invoice from the ship-to province and PST/QST number.
+def configured_tax_regime(customer, settings=None, choices=None, exempt_code=None, ship_province=None):
+    """``gst``, ``both``, ``exempt``, or ``''`` when the ship-to rules still decide.
 
-    A code saved on the customer is used only when tax_code_override is set.
+    GST, GST+PST, and Export on the customer win over the province default.
+    A blank code leaves the PST-number rules in place.
+    """
+    import tax_numbers
+    customer = customer or {}
+    if customer.get('export_no_tax') or customer.get('tax_exempt'):
+        return 'exempt'
+    code = str(customer.get('qbo_tax_code') or '').strip()
+    if not code:
+        return ''
+    if settings is None:
+        with connection_scope('ca'):
+            settings = load_settings()
+    if exempt_code is None:
+        exempt_code = str((settings or {}).get('tax_exempt_code') or '').strip()
+    if exempt_code and code == exempt_code:
+        return 'exempt'
+    if choices is None:
+        choices = {
+            str(row.get('id')): row.get('name') or ''
+            for row in ((settings or {}).get('tax_code_choices') or [])
+            if isinstance(row, dict)
+        }
+    label = choices.get(code) or ''
+    named = tax_numbers.regime_from_label(label) or tax_numbers.regime_from_label(code)
+    if named:
+        return named
+    province = str(ship_province or customer.get('province') or '').strip().upper()
+    mapped = _province_codes(province, settings or {})
+    gst_ids = {str(mapped.get('gst_only') or ''), str(mapped.get('gst') or '')} - {''}
+    if code in gst_ids:
+        return 'gst'
+    both_ids = {str(mapped.get('with_pst') or ''), str(mapped.get('with_qst') or '')} - {''}
+    if code in both_ids:
+        return 'both'
+    return ''
+
+
+def resolve_canada_tax(customer, ship_province=None):
+    """Sales tax for a Canada invoice from the ship-to province and the customer's tax code.
+
+    GST, GST+PST, and Export on the customer are used as saved. Any other saved code is
+    used only when tax_code_override is set. Otherwise the ship-to province and the
+    PST or QST number decide.
     Returns (code, warning, label).
     """
     with connection_scope('ca'):
@@ -2360,11 +2403,30 @@ def resolve_canada_tax(customer, ship_province=None):
             'Choose the exempt code on the customer, or set it on the Canada QuickBooks card. '
             'The invoice was kept in the ERP and was not posted.'
         ), ''
-    if customer.get('tax_code_override') and str(customer.get('qbo_tax_code') or '').strip():
-        code = str(customer.get('qbo_tax_code')).strip()
-        return code, '', tax_code_name(code) or code
+    if customer.get('export_no_tax'):
+        code = str(customer.get('qbo_tax_code') or '').strip() or str(settings.get('tax_exempt_code') or '').strip()
+        return code, '', 'Export'
     province = str(ship_province or customer.get('province') or '').strip().upper()
+    regime = configured_tax_regime(customer, settings, ship_province=province)
+    saved_code = str(customer.get('qbo_tax_code') or '').strip()
     place = PROVINCE_NAMES.get(province) or province or 'the ship-to province'
+    if regime == 'exempt':
+        code = saved_code or str(settings.get('tax_exempt_code') or '').strip()
+        return code, '', 'Export'
+    if regime == 'gst' and saved_code:
+        return saved_code, '', f'GST only, shipped to {place}'
+    if regime == 'both' and saved_code:
+        if province == 'QC':
+            label = f'GST + QST, shipped to {place}'
+        elif province in HST_PROVINCES:
+            label = f'HST, shipped to {place}'
+        elif province in GST_PROVINCES:
+            label = f'GST, shipped to {place}'
+        else:
+            label = f'GST + PST, shipped to {place}'
+        return saved_code, '', label
+    if customer.get('tax_code_override') and saved_code:
+        return saved_code, '', tax_code_name(saved_code) or saved_code
     codes = _province_codes(province, settings)
     from tax_numbers import saved_number
     if province in PST_PROVINCES:
