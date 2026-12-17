@@ -108,7 +108,7 @@
     return el ? el.value : '';
   }
   async function api(url, options) {
-    const res = await fetch(url, options || {});
+    const res = await fetch(url, Object.assign({cache: 'no-store'}, options || {}));
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       const error = new Error(data.error || 'Request failed');
@@ -194,7 +194,7 @@
       return;
     }
     if (data.error) message(data.error, true);
-    else if (data.status === 'needs_template') message('This company has no template for this file.', true);
+    else if (data.status === 'needs_template') message((data.company || 'This company') + ' has no template for this file. Templates belong to one company. Save a template for this company, or choose a company that already has one.', true);
     else if (data.status === 'needs_mapping') message('Match the highlighted names before creating the quote.', true);
     else if (data.status === 'needs_review') message('Check the preview. You can still send the file to Ora Glass.', true);
     else message('');
@@ -335,7 +335,13 @@
       message(error.message, true);
     }
   });
+  function companyName(id) {
+    const found = (IMPORT.companies || []).find(company => company.id === id);
+    return found ? found.name : (id || '');
+  }
   function templateBody() {
+    let sheet = document.getElementById('tpl-sheet').value.trim();
+    if (sheet.toLowerCase() === 'first sheet if blank') sheet = '';
     return {
       id: document.getElementById('tpl-id').value,
       customer_id: document.getElementById('tpl-company').value,
@@ -343,7 +349,7 @@
       match: document.getElementById('tpl-match').value,
       kind: document.getElementById('tpl-kind').value,
       unit: document.getElementById('tpl-unit').value,
-      sheet: document.getElementById('tpl-sheet').value,
+      sheet: sheet,
       header_row: document.getElementById('tpl-header').value,
       pdf_mode: document.getElementById('tpl-pdf-mode').value,
       line_pattern: document.getElementById('tpl-pattern').value,
@@ -385,10 +391,12 @@
     document.getElementById('tpl-pattern-wrap').style.display = regex ? 'block' : 'none';
     document.getElementById('tpl-columns').style.display = regex ? 'none' : 'flex';
   }
+  let templateListToken = 0;
   function renderTemplateList(rows) {
     const el = document.getElementById('tpl-list');
     if (!el) return;
-    el.innerHTML = rows.length ? rows.map(row => '<div><button type="button" class="mini" data-edit="' + esc(row.id) + '">' + esc(row.name) + '</button> ' + esc(row.kind) + ' · ' + esc(row.customer_id) + ' <button type="button" class="mini" data-delete="' + esc(row.id) + '">Delete</button></div>').join('') : 'No templates yet.';
+    const list = Array.isArray(rows) ? rows : [];
+    el.innerHTML = list.length ? list.map(row => '<div><button type="button" class="mini" data-edit="' + esc(row.id) + '">' + esc(row.name) + '</button> ' + esc(row.kind) + ' · ' + esc(companyName(row.customer_id)) + ' <button type="button" class="mini" data-delete="' + esc(row.id) + '">Delete</button></div>').join('') : 'No templates yet.';
     el.querySelectorAll('[data-edit]').forEach(button => button.addEventListener('click', () => {
       const row = rows.find(item => String(item.id) === button.getAttribute('data-edit'));
       if (row) applyTemplate(row);
@@ -396,8 +404,15 @@
     el.querySelectorAll('[data-delete]').forEach(button => button.addEventListener('click', async () => {
       await api('/api/order-templates/' + button.getAttribute('data-delete'), {method: 'DELETE'});
       await loadTemplates();
-      renderTemplateList(await api('/api/order-templates'));
+      await refreshTemplateList();
     }));
+  }
+  async function refreshTemplateList() {
+    const token = ++templateListToken;
+    const rows = await api('/api/order-templates');
+    if (token !== templateListToken) return rows;
+    renderTemplateList(rows);
+    return rows;
   }
   async function loadRequests() {
     const el = document.getElementById('request-list');
@@ -438,9 +453,17 @@
           body: JSON.stringify(body)
         });
         document.getElementById('tpl-id').value = saved.id;
-        document.getElementById('tpl-message').textContent = 'Template saved.';
+        document.getElementById('tpl-sheet').value = body.sheet || '';
+        const named = companyName(saved.customer_id);
+        document.getElementById('tpl-message').textContent = 'Template saved. ' + (saved.name || 'It') + ' is in Saved templates' + (named ? ' for ' + named : '') + '.';
+        const importer = document.getElementById('import-company');
+        if (importer && saved.customer_id) importer.value = saved.customer_id;
         await loadTemplates();
-        renderTemplateList(await api('/api/order-templates'));
+        const picker = document.getElementById('import-template');
+        if (picker && saved.id) picker.value = String(saved.id);
+        await refreshTemplateList();
+        const list = document.getElementById('tpl-list');
+        if (list) list.scrollIntoView({block: 'nearest'});
       } catch (error) {
         document.getElementById('tpl-message').textContent = error.message;
       }
@@ -461,8 +484,10 @@
       }
     });
     loadRequests().catch(error => { document.getElementById('request-list').textContent = error.message; });
-    const all = api('/api/order-templates');
-    all.then(renderTemplateList).catch(() => {});
+    refreshTemplateList().catch(error => {
+      const el = document.getElementById('tpl-list');
+      if (el) el.textContent = error.message || 'Could not load saved templates.';
+    });
   }
   if (IMPORT.customer) loadTemplates();
   window.addEventListener('load', () => {
