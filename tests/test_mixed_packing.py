@@ -426,11 +426,13 @@ def test_recompute_fixes_a_dumped_list_and_leaves_issued_invoices(client, monkey
     filler = next(row for row in after['packing_serials'] if row['floor'] == 'Z99/1')
     assert filler['packed'] == 1
     kept = client.post('/api/packing-lists/recompute')
-    assert kept.status_code == 200
-    assert kept.get_json()['corrected'] == []
+    assert kept.status_code == 200, kept.get_json()
     still = client.get('/api/orders/1').get_json()
     filler = next(row for row in still['packing_serials'] if row['floor'] == 'Z99/1')
     assert filler['packed'] == 1
+    settled = client.post('/api/packing-lists/recompute')
+    assert settled.status_code == 200, settled.get_json()
+    assert settled.get_json()['corrected'] == []
 
 
 def test_staff_who_are_not_admin_cannot_recompute_or_assign(client):

@@ -66,7 +66,7 @@ table.orders .col-pick{width:2rem}
 table.orders .col-order{width:3.6rem}
 table.orders .col-quote{width:3.4rem}
 table.orders .col-customer{width:8.2rem}
-table.orders .col-status{width:10.5rem}
+table.orders .col-status{width:15rem}
 table.orders .col-pcs{width:3.2rem}
 table.orders .col-sqf{width:3.6rem}
 table.orders .col-invoice{width:5.4rem}
@@ -238,7 +238,7 @@ details.section > summary h3{display:inline}
 <details class="pack-card" open>
 <summary>Packing lists</summary>
 <form id="packing-upload">
-<p class="note">Upload production packing lists (PDF, Excel, or CSV). Each line is matched to this customer's orders by the IGU build, the size in millimetres, and the floor. A line with no matching order stays on the rack as Legacy / not in ERP and is not invoiced. A line that matches two orders is held for review. Uploading the same packing list or rack again replaces that rack.</p>
+<p class="note">Upload production packing lists (PDF, Excel, or CSV). Each line is matched to this customer's orders by the IGU build, the size in millimetres, and the floor. A line with no matching order stays on the rack as Legacy / not in ERP, is saved on a legacy order for that job name, and is not invoiced. A line that matches two orders is held for review. Uploading the same packing list or rack again replaces that rack.</p>
 <div class="pack-upload-row">
 <input id="packing-files" type="file" multiple accept=".pdf,.csv,.xlsx,.xlsm,application/pdf,text/csv" aria-label="Packing list files">
 <button class="btn" type="submit">Upload packing lists</button>
@@ -1106,7 +1106,11 @@ function renderDetail(order) {
       + (order.charge_customer ? ' Charged to the customer.' : ' Not charged to the customer.')
       + '</p>'
     : '';
-  const legacyNote = order.legacy ? '<p class="note" id="legacy-note">Legacy job from before the ERP. The job name is the reference. There is no quote price, customer invoice, or intercompany invoice.</p>' : '';
+  const legacyNote = order.legacy
+    ? (order.packing_leftover
+      ? '<p class="note" id="legacy-note">Leftover glass from packing lists on order ' + esc((order.leftover_of || []).join(', ') || 'the real order') + '. These pieces were not on that order. This is not a duplicate and it is not invoiced.</p>'
+      : '<p class="note" id="legacy-note">Legacy job from before the ERP. The job name is the reference. There is no quote price, customer invoice, or intercompany invoice.</p>')
+    : '';
   const headerExtra = remakeNote + legacyNote + (!order.legacy && (order.converted_by || order.approved_by) ? '<p class="note">Sent to production by ' + esc(order.converted_by || order.approved_by) + '.</p>' : '')
     + voidNote + voidPanel + behalfPanel + notes + jobText + jobForm + tax;
   const invoiceRows = (order.documents || []).map(doc => {
@@ -2353,11 +2357,13 @@ async function loadDuplicates() {
   const ambiguous = payload.ambiguous || [];
   const possible = payload.possible || [];
   const confirmations = payload.confirmations || [];
+  const leftovers = payload.leftovers || [];
   let html = '';
-  if (!pairs.length && !ambiguous.length && !possible.length && !confirmations.length) {
+  if (!pairs.length && !ambiguous.length && !possible.length && !confirmations.length && !leftovers.length) {
     box.innerHTML = '<p class="note" id="duplicate-empty">No legacy order matches a real order.</p>';
     return;
   }
+  html += leftovers.map(row => '<div class="pack-match" id="leftover-' + esc(row.legacy_id) + '"><p><strong>Order ' + esc(row.legacy_id) + '</strong> ' + esc(row.legacy_project) + ' <span class="badge legacy">Legacy</span></p><p class="note">' + esc(row.reason || '') + '</p></div>').join('');
   if (pairs.length) {
     html += '<p><button type="button" class="btn" id="merge-all-duplicates">Merge all shown</button></p>';
     html += pairs.map(row => '<div class="pack-match" id="duplicate-' + esc(row.legacy_id) + '"><p><strong>Order ' + esc(row.legacy_id) + '</strong> ' + esc(row.legacy_project) + ' <span class="badge">Legacy</span> → <strong>Order ' + esc(row.order_id) + '</strong> ' + esc(row.project) + ' (' + esc(row.order_status) + ')</p><p class="note">' + esc(duplicateMoveText(row)) + ' ' + esc(row.reason || '') + '</p><p><button type="button" class="btn secondary" data-merge-legacy="' + esc(row.legacy_id) + '" data-merge-order="' + esc(row.order_id) + '">Merge into order ' + esc(row.order_id) + '</button></p></div>').join('');

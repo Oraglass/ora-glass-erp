@@ -8570,6 +8570,8 @@ def order_for_viewer(order, user, with_coverage=False):
         'customer_id': order.get('customer_id'),
         'company': order.get('company') or '',
         'legacy': bool(order.get('legacy')),
+        'packing_leftover': bool(order.get('packing_leftover')),
+        'leftover_of': list(order.get('leftover_of') or []),
         'project': order.get('project') or '',
         'po': order.get('po') or order.get('customer_po') or '',
         'job_address': order.get('job_address') or '',
@@ -10810,6 +10812,172 @@ def _saved_packing_view(order, parsed):
     }
 
 
+def _leftover_piece_key(rows):
+    """Identity of unmatched packing rows, using the printed serial when we renumbered."""
+    found = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        serial = row.get('packing_serial', row.get('serial'))
+        try:
+            qty = int(row.get('qty') or 0)
+        except (TypeError, ValueError):
+            qty = 0
+        found.append((str(serial), qty, str(row.get('floor') or '').strip().casefold()))
+    return tuple(sorted(found))
+
+
+def _leftovers_parked(orders, number, legacy_rows):
+    """True when those unmatched rows already sit on a leftover legacy order."""
+    if not legacy_rows:
+        return True
+    wanted = _leftover_piece_key(legacy_rows)
+    label = str(number or '').strip()
+    for order in orders or []:
+        if not isinstance(order, dict) or not order.get('packing_leftover'):
+            continue
+        if str(order.get('status') or '').lower() == 'voided':
+            continue
+        for entry in order.get('packing_lists') or []:
+            if not isinstance(entry, dict) or not entry.get('current', True):
+                continue
+            if str(entry.get('number') or '').strip() != label:
+                continue
+            if _leftover_piece_key(entry.get('lines') or []) == wanted:
+                return True
+    return False
+
+
+def _leftover_serials(order, number, rows):
+    """Serials that do not collide with another current list on this leftover order."""
+    used = set()
+    label = str(number or '').strip()
+    for entry in (order or {}).get('packing_lists') or []:
+        if not isinstance(entry, dict) or not entry.get('current', True):
+            continue
+        if str(entry.get('number') or '').strip() == label:
+            continue
+        for line in entry.get('lines') or []:
+            try:
+                used.add(int(line.get('serial')))
+            except (TypeError, ValueError):
+                continue
+    assigned = []
+    cursor = 1
+    for _row in rows:
+        while cursor in used:
+            cursor += 1
+        assigned.append(cursor)
+        used.add(cursor)
+        cursor += 1
+    return assigned
+
+
+def _mark_packing_leftover(order, source_ids):
+    """Remember that this placeholder holds glass the real order did not match."""
+    order['packing_leftover'] = True
+    found = []
+    for value in list(order.get('leftover_of') or []) + list(source_ids or []):
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            continue
+        if number not in found:
+            found.append(number)
+    order['leftover_of'] = found
+    label = ', '.join(str(number) for number in found) or 'the real order'
+    sentence = (
+        f'Leftover glass from packing lists on order {label}. '
+        'These pieces were not on that order. This is not a duplicate and it is not invoiced.'
+    )
+    notes = str(order.get('notes') or '')
+    if 'Leftover glass from packing lists' not in notes:
+        order['notes'] = (notes + '\n' + sentence).strip()
+
+
+def _park_packing_leftovers(parsed, plan, user, filename, stored, raw, home_id):
+    """Save unmatched packing rows on one legacy order for this job name.
+
+    A later list for the same customer and job is added to that order.
+    Uploading the same packing-list number again replaces those rows.
+    The rack stays on the real order, which still shows the lines as not in the ERP.
+    """
+    rows = []
+    for row in (plan or {}).get('legacy') or []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            qty = int(row.get('qty') or 0)
+        except (TypeError, ValueError):
+            qty = 0
+        if qty > 0:
+            rows.append(row)
+    if not rows or home_id in (None, ''):
+        return None
+    orders = load_orders()
+    home = next((row for row in orders if isinstance(row, dict) and row.get('id') == home_id), None)
+    if not isinstance(home, dict) or home.get('legacy') or not home.get('customer_id'):
+        return None
+    project = _legacy_project(parsed) or str(home.get('project') or '').strip()
+    if not project:
+        return None
+    customer_id = home.get('customer_id')
+    customer = load_customers().get(customer_id) or {'name': home.get('company') or ''}
+    source_ids = []
+    for order_id, lines in ((plan or {}).get('by_order') or {}).items():
+        if lines and order_id not in source_ids:
+            source_ids.append(order_id)
+    if home_id not in source_ids:
+        source_ids.append(home_id)
+    existing = _find_legacy_job(customer_id, project)
+    if existing is None:
+        existing = _new_legacy_order(customer_id, customer, project, user)
+    order_id = existing.get('id')
+    payload = raw if raw not in (None, b'') else _read_packing_file('inbox', stored)
+    order_stored = _write_packing_file(order_id, filename, payload) if payload else (stored or '')
+    serials = _leftover_serials(existing, (parsed or {}).get('number'), rows)
+    lines = []
+    for row, serial in zip(rows, serials):
+        lines.append({
+            'serial': serial,
+            'packing_serial': row.get('serial'),
+            'qty': int(row.get('qty') or 0),
+            'floor': row.get('floor') or '',
+            'description': row.get('description') or '',
+            'width_mm': row.get('width_mm'),
+            'height_mm': row.get('height_mm'),
+            'rack': row.get('rack') or (parsed or {}).get('rack') or '',
+            'label': row.get('label') or 'Legacy / not in ERP',
+        })
+    quiet = dict(parsed or {})
+    quiet['rack'] = ''
+    quiet['racks'] = []
+    quiet['total_pcs'] = sum(line['qty'] for line in lines)
+    quiet['total_sqft'] = None
+    quiet['weight'] = None
+    prepared = {
+        'lines': lines,
+        'unmatched': [],
+        'legacy': [],
+        'ambiguous': [],
+        'home': False,
+        'source_rows': None,
+        'line_assignments': None,
+    }
+
+    def mutator(current):
+        _mark_packing_leftover(current, source_ids)
+        updated, _progress, _unmatched = _attach_packing_list(
+            current, quiet, user, filename, order_stored, prepared,
+        )
+        return updated, None
+
+    saved, error = update_order(order_id, mutator)
+    if error or not saved:
+        return None
+    return _saved_packing_view(saved, quiet)
+
+
 def _place_split_packing(parsed, filename, stored, user, assignments=None, payload=None, home_override=None, header=None, replacing=False):
     """Save one receipt across the orders its lines actually match.
 
@@ -10876,6 +11044,9 @@ def _place_split_packing(parsed, filename, stored, user, assignments=None, paylo
             queued = _queue_packing(parsed, filename, stored, user, 'no_match', error, [])
             return [{'saved': None, 'review': queued}]
         saved_rows.append({'saved': _saved_packing_view(saved, parsed), 'review': None})
+    parked = _park_packing_leftovers(parsed, plan, user, filename, stored, raw, home_id)
+    if parked:
+        saved_rows.append({'saved': parked, 'review': None})
     return saved_rows or [{'saved': None, 'review': None}]
 
 
@@ -10964,6 +11135,8 @@ def _current_split_signature(orders, number):
             if not isinstance(entry, dict) or not entry.get('current', True):
                 continue
             if str(entry.get('number') or '').strip() != label:
+                continue
+            if order.get('packing_leftover'):
                 continue
             for line in entry.get('lines') or []:
                 try:
@@ -11234,7 +11407,10 @@ def recompute_packing_allocations(user):
             if plan is None:
                 continue
             plan = packing.apply_line_assignments(plan, entry.get('line_assignments') or [])
-            if packing.split_signature(plan) == _current_split_signature(orders, number):
+            if (
+                packing.split_signature(plan) == _current_split_signature(orders, number)
+                and _leftovers_parked(orders, number, plan.get('legacy') or [])
+            ):
                 seen.add(number)
                 continue
             seen.add(number)
@@ -11522,7 +11698,7 @@ def _replacement_effect(parsed, holders):
     effects = []
     for order_id in sorted(affected, key=lambda value: value or 0):
         order = by_id.get(order_id)
-        if not order:
+        if not order or order.get('packing_leftover'):
             continue
         before = packing.packing_progress(order)
         after = _packed_after_replace(order, number, new_lines.get(order_id) or [])
@@ -12651,9 +12827,33 @@ def duplicate_order_rows():
     pairs = []
     ambiguous = []
     possible = []
+    leftovers = []
     orders = [row for row in load_orders() if isinstance(row, dict)]
     for legacy in orders:
         if not legacy.get('legacy') or str(legacy.get('status') or '').lower() == 'voided':
+            continue
+        if legacy.get('packing_leftover'):
+            sources = []
+            for value in legacy.get('leftover_of') or []:
+                try:
+                    number = int(value)
+                except (TypeError, ValueError):
+                    continue
+                if number not in sources:
+                    sources.append(number)
+            label = ', '.join(str(number) for number in sources) or 'the real order'
+            leftovers.append({
+                'legacy_id': legacy.get('id'),
+                'legacy_project': legacy.get('project') or '',
+                'order_id': sources[0] if sources else None,
+                'order_ids': sources,
+                'company': legacy.get('company') or '',
+                'customer_id': legacy.get('customer_id') or '',
+                'reason': (
+                    f'Leftover glass from packing lists on order {label}. '
+                    'Not a duplicate. Nothing is merged.'
+                ),
+            })
             continue
         exact = []
         maybe = []
@@ -12688,8 +12888,9 @@ def duplicate_order_rows():
     pairs.sort(key=lambda row: row.get('legacy_id') or 0)
     ambiguous.sort(key=lambda row: row.get('legacy_id') or 0)
     possible.sort(key=lambda row: (row.get('legacy_id') or 0, row.get('order_id') or 0))
+    leftovers.sort(key=lambda row: row.get('legacy_id') or 0)
     possible.extend(_quickbooks_possible_rows())
-    return pairs, ambiguous, possible
+    return pairs, ambiguous, possible, leftovers
 
 
 def _quickbooks_possible_rows():
@@ -12730,6 +12931,8 @@ def merge_legacy_into(legacy_id, target_id, user):
         return None, 'Not found'
     if not legacy.get('legacy'):
         return None, 'Only a legacy placeholder can be merged.'
+    if legacy.get('packing_leftover'):
+        return None, 'This order is leftover glass from a packing list. It is not a duplicate and was not merged.'
     if target.get('legacy'):
         return None, 'Choose the real order, not another placeholder.'
     if legacy.get('customer_id') != target.get('customer_id'):
@@ -12822,12 +13025,13 @@ def list_duplicate_orders():
     user = current_user()
     if user.get('role') != 'admin':
         return json_error('Only an administrator can review duplicate orders.', 403)
-    pairs, ambiguous, possible = duplicate_order_rows()
+    pairs, ambiguous, possible, leftovers = duplicate_order_rows()
     import qb_links
     return jsonify({
         'pairs': pairs,
         'ambiguous': ambiguous,
         'possible': possible,
+        'leftovers': leftovers,
         'confirmations': qb_links.replacement_prompts(),
     })
 
@@ -12926,8 +13130,11 @@ def decide_job_name():
     if decision == 'same':
         import qb_links
         qb_links.recheck_all()
-    pairs, ambiguous, possible = duplicate_order_rows()
-    return jsonify({'decision': decision, 'pairs': pairs, 'ambiguous': ambiguous, 'possible': possible})
+    pairs, ambiguous, possible, leftovers = duplicate_order_rows()
+    return jsonify({
+        'decision': decision, 'pairs': pairs, 'ambiguous': ambiguous,
+        'possible': possible, 'leftovers': leftovers,
+    })
 
 
 def _assign_inbox_to_order(inbox_id, order_id, user):
@@ -12983,13 +13190,14 @@ def merge_duplicate_order():
     saved, error = merge_legacy_into(legacy_id, order_id, user)
     if error:
         return json_error(error, 404 if error == 'Not found' else 400)
-    pairs, ambiguous, possible = duplicate_order_rows()
+    pairs, ambiguous, possible, leftovers = duplicate_order_rows()
     return jsonify({
         'order_id': saved.get('id'),
         'legacy_id': legacy_id,
         'pairs': pairs,
         'ambiguous': ambiguous,
         'possible': possible,
+        'leftovers': leftovers,
     })
 
 
@@ -13009,8 +13217,11 @@ def merge_all_duplicate_orders():
         if error:
             return json_error(error, 400)
         merged.append({'legacy_id': pair['legacy_id'], 'order_id': saved.get('id')})
-    pairs, ambiguous, possible = duplicate_order_rows()
-    return jsonify({'merged': merged, 'pairs': pairs, 'ambiguous': ambiguous, 'possible': possible})
+    pairs, ambiguous, possible, leftovers = duplicate_order_rows()
+    return jsonify({
+        'merged': merged, 'pairs': pairs, 'ambiguous': ambiguous,
+        'possible': possible, 'leftovers': leftovers,
+    })
 
 
 @app.route('/api/orders/quickbooks-links/recheck', methods=['POST'])
