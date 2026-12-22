@@ -19,6 +19,10 @@ def test_financial_page_has_the_range_and_the_lists(client):
     assert 'QuickBooks' in page
     assert 'Import open invoices from QuickBooks' in page
     assert 'Each Ora Glass company and currency is shown on its own' in page
+    assert 'href="/quickbooks"' in page
+    assert 'Customer links are managed on the' in page
+    assert 'on this card' not in page
+    assert "issuer: issuer ? issuer.value : ''" in page
 
 
 def test_date_range_filters_the_lists_and_leaves_the_credit_cards(client):

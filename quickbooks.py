@@ -61,6 +61,14 @@ CONNECTIONS = (
 _CURRENT = ContextVar('qbo_connection', default='us')
 
 
+def connection_label(key):
+    """The Ora Glass company name for a QuickBooks connection key."""
+    for item_key, label, _currency in CONNECTIONS:
+        if item_key == key:
+            return label
+    return 'QuickBooks'
+
+
 class QuickBooksError(Exception):
     def __init__(self, message, status=0, sync_conflict=False):
         super().__init__(message)
@@ -1111,6 +1119,104 @@ def link_customer(qbo_id, customer_id):
     return {'qbo_id': qbo_id, 'customer_id': customer_id, 'name': name, 'company': company, 'realm_id': realm}
 
 
+def _link_needed_message(customer, key=None):
+    """Tell the admin which QuickBooks company still needs this customer linked."""
+    name = str((customer or {}).get('name') or 'That customer').strip() or 'That customer'
+    if key in {'us', 'ca'}:
+        where = connection_label(key)
+        return (
+            f'{name} is not linked on {where}. '
+            'Link the customer on the QuickBooks page (/quickbooks), then import again.'
+        )
+    return (
+        f'{name} is not linked on Ora Glass Inc or Ora Glass (Canada) Inc. '
+        'Link the customer on the QuickBooks page (/quickbooks), then import again.'
+    )
+
+
+def _relink_needed_message(customer, key):
+    name = str((customer or {}).get('name') or 'That customer').strip() or 'That customer'
+    where = connection_label(key if key in {'us', 'ca'} else _connection_key())
+    return (
+        f'{name} needs to be linked again on {where}. '
+        'Link the customer on the QuickBooks page (/quickbooks), then import again.'
+    )
+
+
+def _customer_link_matches(remote, customer):
+    """True when the QuickBooks customer name matches the ERP company."""
+    erp_name = str((customer or {}).get('name') or '')
+    for value in (
+        customer_label(remote),
+        (remote or {}).get('DisplayName'),
+        (remote or {}).get('CompanyName'),
+        (remote or {}).get('FullyQualifiedName'),
+    ):
+        if names_match(value, erp_name):
+            return True
+    return False
+
+
+def confirm_customer_link(row):
+    """Return a customer link that belongs on this connected company.
+
+    A blank or stale realm is repaired only when the linked QuickBooks customer
+    exists on the active company and matches the ERP customer. A realm that
+    belongs to the other Ora Glass company is never rewritten.
+    """
+    if not isinstance(row, dict) or row.get('kind') != 'customer':
+        return None
+    key = _connection_key()
+    if (row.get('connection') or 'us') != key:
+        return None
+    erp_id = str(row.get('erp_id') or '')
+    customer = load_customers().get(erp_id)
+    if not customer:
+        return None
+    realm = _active_realm()
+    stored = str(row.get('realm_id') or '').strip()
+    if stored == realm:
+        return row
+    stored_company = company_for_realm(stored)
+    if stored_company and stored_company != key:
+        log(
+            'error',
+            f'{erp_id} is linked to QuickBooks id {row.get("qbo_id")} on realm {stored}, '
+            f'which is not {connection_label(key)}. Link that customer again on the QuickBooks page.',
+        )
+        return None
+    qbo_id = str(row.get('qbo_id') or '')
+    try:
+        remote = _customer_record(qbo_id)
+    except QuickBooksError as exc:
+        log(
+            'error',
+            f'{erp_id} is linked to QuickBooks id {qbo_id} without a confirmed realm {realm}. {exc}',
+        )
+        return None
+    if str(remote.get('Id') or '') != qbo_id or str(remote.get('realm_id') or '') != realm:
+        return None
+    if not _customer_link_matches(remote, customer):
+        log(
+            'error',
+            f'QuickBooks customer {customer_label(remote) or qbo_id} (id {qbo_id}, realm {realm}) '
+            f'does not match {customer.get("name") or erp_id}. '
+            'Link that customer again on the QuickBooks page.',
+        )
+        return None
+    repaired = upsert_link(
+        'customer', erp_id, qbo_id, remote.get('SyncToken') or row.get('sync_token'),
+        row.get('origin') or 'qbo', realm_id=realm,
+        qbo_currency=(remote.get('CurrencyRef') or {}).get('value'),
+    )
+    log(
+        'info',
+        f'Confirmed QuickBooks customer {customer_label(remote) or qbo_id} '
+        f'(id {qbo_id}, realm {realm}) for {customer.get("name") or erp_id}.',
+    )
+    return repaired
+
+
 def import_linked_history():
     """Pull the full invoice, credit memo, and payment history for customers linked on this company.
 
@@ -1128,53 +1234,58 @@ def import_linked_history():
         if not customer_id or customer_id in seen or customer_id not in load_customers():
             continue
         seen.append(customer_id)
-    invoices = credits = payments = confirmed = 0
+    invoices = credits = payments = confirmed_count = 0
     for customer_id in seen:
         link = find_link('customer', erp_id=customer_id)
-        linked_realm = str((link or {}).get('realm_id') or '')
-        if linked_realm != realm:
+        ready = confirm_customer_link(link) if link else None
+        if not ready:
             log(
                 'error',
                 f'{customer_id} is linked to QuickBooks id {(link or {}).get("qbo_id")} without realm {realm}. '
-                'Link that customer again on this card before importing.',
+                'Link that customer again on the QuickBooks page before importing.',
             )
             continue
-        remote = _customer_record(link.get('qbo_id'))
+        remote = _customer_record(ready.get('qbo_id'))
         log('info', f'Importing QuickBooks customer {customer_label(remote)} (id {remote.get("Id")}, realm {realm}).')
         counts = _import_customer_activity(customer_id)
         invoices += counts['invoices']
         credits += counts['credits']
         payments += counts['payments']
-        confirmed += 1
+        confirmed_count += 1
     if not seen:
         message = 'Import found no linked customers. Link the QuickBooks customer to an ERP company, then import again.'
-    elif not confirmed:
-        message = 'No customers were imported. Link each QuickBooks customer again on this card so the company realm is confirmed.'
+    elif not confirmed_count:
+        message = 'No customers were imported. Link each QuickBooks customer again on the QuickBooks page so the company realm is confirmed.'
     else:
         message = (
             f'Imported existing invoices: {invoices}, credit memos: {credits}, '
-            f'payments: {payments}, linked customers: {confirmed}.'
+            f'payments: {payments}, linked customers: {confirmed_count}.'
         )
     log('info', message)
-    return {'customers': confirmed, 'invoices': invoices, 'credits': credits, 'payments': payments, 'message': message}
+    return {'customers': confirmed_count, 'invoices': invoices, 'credits': credits, 'payments': payments, 'message': message}
 
 
-def import_open_invoices_for_customer(customer_id):
+def import_open_invoices_for_customer(customer_id, issuer=None):
     """Read one customer's open invoices from the QuickBooks company they belong to.
 
     Open Windows Inc is QuickBooks customer 2 in the US company, realm 9341456057091137.
     This function only reads QuickBooks. It does not create or change anything there.
+    When issuer is us or ca, only that company is imported. All issuers imports every
+    company the customer is linked on. A blank or stale realm is repaired only after
+    the QuickBooks customer is confirmed on that company.
     """
     customer_id = str(customer_id or '').strip()
+    issuer = str(issuer or '').strip().lower()
+    if issuer not in {'us', 'ca'}:
+        issuer = ''
     customer = load_customers().get(customer_id)
     if not customer:
         raise QuickBooksError('Unknown customer.')
     if _is_open_windows(customer):
-        link = _open_windows_us_link(customer_id)
-        if not link:
+        if issuer == 'ca':
             raise QuickBooksError(
-                'Link Open Windows Inc on the Ora Glass Inc card as QuickBooks customer 2, '
-                f'realm {US_REALM}.'
+                'Open Windows Inc is imported from Ora Glass Inc. '
+                'Choose All issuers or Ora Glass Inc, then import again.'
             )
         with connection_scope('us'):
             if not connected():
@@ -1183,26 +1294,46 @@ def import_open_invoices_for_customer(customer_id):
                 raise QuickBooksError(
                     f'The Ora Glass Inc card is not connected to realm {US_REALM}.'
                 )
+            link = find_link('customer', erp_id=customer_id)
+            confirmed = confirm_customer_link(link) if link else None
+            if not confirmed or str(confirmed.get('qbo_id') or '') != '2':
+                raise QuickBooksError(
+                    'Link Open Windows Inc on Ora Glass Inc from the QuickBooks page (/quickbooks) '
+                    f'as QuickBooks customer 2, realm {US_REALM}.'
+                )
             return import_open_invoices(customer_id)
     keys = []
     for row in load_links():
         if row.get('kind') != 'customer' or str(row.get('erp_id') or '') != customer_id:
             continue
         key = row.get('connection') or 'us'
-        if key not in keys:
+        if key in {'us', 'ca'} and key not in keys:
             keys.append(key)
+    if issuer:
+        if issuer not in keys:
+            raise QuickBooksError(_link_needed_message(customer, issuer))
+        keys = [issuer]
     if not keys:
-        raise QuickBooksError('Link this customer to QuickBooks before importing open invoices.')
+        raise QuickBooksError(_link_needed_message(customer))
     combined = {'customers': 0, 'invoices': 0, 'skipped': 0, 'refreshed': 0, 'message': ''}
     messages = []
+    errors = []
     for key in keys:
         with connection_scope(key):
-            part = import_open_invoices(customer_id)
+            try:
+                part = import_open_invoices(customer_id)
+            except QuickBooksError as exc:
+                errors.append(str(exc))
+                continue
         combined['customers'] += part['customers']
         combined['invoices'] += part['invoices']
         combined['skipped'] += part['skipped']
         combined['refreshed'] += part.get('refreshed') or 0
         messages.append(part['message'])
+    if not messages:
+        raise QuickBooksError(' '.join(errors) or _link_needed_message(customer, issuer or None))
+    if errors:
+        messages.extend(errors)
     combined['message'] = ' '.join(messages)
     return combined
 
@@ -1227,11 +1358,12 @@ def import_open_invoices(customer_id=None):
             continue
         if wanted and erp_id != wanted:
             continue
-        if str(row.get('realm_id') or '') != realm:
+        confirmed = confirm_customer_link(row)
+        if not confirmed:
             log(
                 'error',
                 f'{erp_id} is linked to QuickBooks id {row.get("qbo_id")} without realm {realm}. '
-                'Link that customer again on this card before importing.',
+                'Link that customer again on the QuickBooks page before importing.',
             )
             continue
         if erp_id not in targets:
@@ -1243,11 +1375,12 @@ def import_open_invoices(customer_id=None):
         skipped += counts['skipped']
         refreshed += counts['refreshed']
     if wanted and not targets:
-        message = (
-            'That customer is not linked on this QuickBooks company. '
-            'Link the customer on this card, then import again.'
-        )
-    elif not targets:
+        customer = load_customers().get(wanted) or {'name': wanted}
+        link = find_link('customer', erp_id=wanted)
+        if link:
+            raise QuickBooksError(_relink_needed_message(customer, _connection_key()))
+        raise QuickBooksError(_link_needed_message(customer, _connection_key()))
+    if not targets:
         message = 'Import found no linked customers. Link the QuickBooks customer to an ERP company, then import again.'
     else:
         message = (
@@ -1268,20 +1401,6 @@ def import_open_invoices(customer_id=None):
 def _is_open_windows(customer):
     name = str((customer or {}).get('name') or '').strip().casefold()
     return (customer or {}).get('id') == 'open-windows' or name in {'open windows', 'open windows inc'}
-
-
-def _open_windows_us_link(customer_id):
-    for row in load_links():
-        if row.get('kind') != 'customer' or (row.get('connection') or 'us') != 'us':
-            continue
-        if str(row.get('erp_id') or '') != str(customer_id):
-            continue
-        if str(row.get('qbo_id') or '') != '2':
-            continue
-        if str(row.get('realm_id') or '') != US_REALM:
-            continue
-        return row
-    return None
 
 
 def _import_open_invoices(customer_id):
