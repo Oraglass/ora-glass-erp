@@ -405,23 +405,38 @@ def test_link_reads_the_card_realm_and_uses_display_name(client, monkeypatch):
             if row.get('connection') == 'us' and row.get('kind') == 'customer':
                 row.pop('realm_id', None)
         quickbooks.save_links(links)
-        blocked = client.post('/api/quickbooks/import/history', json={'connection': 'us'})
-        assert blocked.status_code == 200, blocked.get_json()
-        assert blocked.get_json()['result']['invoices'] == 0
-        assert 'Link' in blocked.get_json()['message']
-        assert load_invoices() == []
-
-        again = client.post('/api/quickbooks/link-customer', json={
-            'connection': 'us', 'qbo_id': '2', 'customer_id': 'open-windows',
-        })
-        assert again.status_code == 200
-        imported = client.post('/api/quickbooks/import/history', json={'connection': 'us'})
-        assert imported.status_code == 200, imported.get_json()
-        assert imported.get_json()['result']['invoices'] == 1
+        repaired = client.post('/api/quickbooks/import/history', json={'connection': 'us'})
+        assert repaired.status_code == 200, repaired.get_json()
+        assert repaired.get_json()['result']['invoices'] == 1
         assert [row['number'] for row in load_invoices()] == ['1002']
+        us_link = next(
+            row for row in quickbooks.load_links()
+            if row.get('kind') == 'customer' and row.get('connection') == 'us'
+        )
+        assert us_link.get('realm_id') == US_REALM
         invoice_urls = [url for _method, url, _body in fake.calls if 'Invoice' in url]
         assert invoice_urls
         assert all(US_REALM in url for url in invoice_urls)
+        assert all(CANADA_REALM not in url for url in invoice_urls)
+
+        fake.customers[US_REALM]['2']['DisplayName'] = 'Someone Else'
+        fake.customers[US_REALM]['2']['CompanyName'] = 'Someone Else'
+        links = quickbooks.load_links()
+        for row in links:
+            if row.get('connection') == 'us' and row.get('kind') == 'customer':
+                row.pop('realm_id', None)
+        quickbooks.save_links(links)
+        blocked = client.post('/api/quickbooks/import/history', json={'connection': 'us'})
+        assert blocked.status_code == 200, blocked.get_json()
+        assert blocked.get_json()['result']['invoices'] == 0
+        assert blocked.get_json()['result']['customers'] == 0
+        assert 'Link' in blocked.get_json()['message']
+        assert [row['number'] for row in load_invoices()] == ['1002']
+        stale = next(
+            row for row in quickbooks.load_links()
+            if row.get('kind') == 'customer' and row.get('connection') == 'us'
+        )
+        assert not stale.get('realm_id')
     finally:
         quickbooks.TRANSPORT = None
 

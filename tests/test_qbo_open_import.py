@@ -310,3 +310,290 @@ def test_weekly_import_runs_monday_morning_pacific_and_refreshes_balances(client
         assert quickbooks.start_weekly_open_import() is None
     finally:
         quickbooks.TRANSPORT = None
+
+
+class EnerstarQBO:
+    """Customer 15 is a different company in each QuickBooks realm."""
+
+    def __init__(self, canada_name='Enerstar Windows'):
+        self.calls = []
+        self.customers = {
+            US_REALM: {
+                '15': {
+                    'Id': '15', 'SyncToken': '1',
+                    'DisplayName': 'Other US Customer',
+                    'CompanyName': 'Other US Customer',
+                    'CurrencyRef': {'value': 'USD'},
+                },
+            },
+            CANADA_REALM: {
+                '15': {
+                    'Id': '15', 'SyncToken': '1',
+                    'DisplayName': canada_name,
+                    'CompanyName': canada_name,
+                    'CurrencyRef': {'value': 'CAD'},
+                },
+            },
+        }
+        self.invoices = {
+            US_REALM: [
+                {
+                    'Id': '801', 'SyncToken': '0', 'DocNumber': 'US-801',
+                    'CustomerRef': {'value': '15'}, 'TotalAmt': 40, 'Balance': 40,
+                    'CurrencyRef': {'value': 'USD'}, 'TxnDate': '2026-06-01', 'DueDate': '2026-07-01',
+                    'Line': [{'Description': 'IGU', 'Amount': 40}],
+                },
+            ],
+            CANADA_REALM: [
+                {
+                    'Id': '901', 'SyncToken': '0', 'DocNumber': 'CA-901',
+                    'CustomerRef': {'value': '15'}, 'TotalAmt': 2635.02, 'Balance': 2635.02,
+                    'CurrencyRef': {'value': 'CAD'}, 'TxnDate': '2026-06-02', 'DueDate': '2026-07-02',
+                    'Line': [{'Description': 'IGU', 'Amount': 2635.02}],
+                },
+            ],
+        }
+
+    def __call__(self, method, url, headers, body):
+        self.calls.append((method, url, body))
+        parsed = urllib.parse.urlparse(url)
+        parts = [part for part in parsed.path.split('/') if part]
+        realm = parts[parts.index('company') + 1] if 'company' in parts else ''
+        if method != 'GET':
+            return 500, {}, b'{"Fault":{"Error":[{"Message":"writes are not allowed"}]}}'
+        if parsed.path.rstrip('/').endswith('/query'):
+            statement = urllib.parse.parse_qs(parsed.query).get('query', [''])[0]
+            if 'from Customer' in statement:
+                row = self.customers.get(realm, {}).get('15') if "Id = '15'" in statement else None
+                payload = {'Customer': [row] if row else []}
+            elif 'from Invoice' in statement:
+                payload = {'Invoice': self.invoices.get(realm, [])}
+            else:
+                payload = {}
+            return 200, {}, json.dumps({'QueryResponse': payload}).encode()
+        if '/customer/' in parsed.path:
+            row = self.customers.get(realm, {}).get(parts[-1])
+            if not row:
+                return 404, {}, b'{}'
+            return 200, {}, json.dumps({'Customer': row}).encode()
+        return 404, {}, b'{}'
+
+
+def _enerstar():
+    write_user('admin@oraglass.us', 'admin')
+    write_user(
+        'ap@enerstar.example', 'customer', customer_id='enerstar-windows',
+        customer_name='Enerstar Windows',
+    )
+    customers = load_customers()
+    customers['enerstar-windows'].update({
+        'country': 'Canada',
+        'credit_currency': 'cad',
+        'credit_limit': 10000,
+        'credit_approved': True,
+    })
+    save_customers(customers)
+
+
+def test_blank_canada_realm_is_repaired_and_open_invoices_import(client, monkeypatch):
+    _configure(monkeypatch)
+    _enerstar()
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    fake = EnerstarQBO()
+    quickbooks.TRANSPORT = fake
+    try:
+        _save_connection('us', US_REALM, 'Ora Glass Inc')
+        _save_connection('ca', CANADA_REALM, 'Ora Glass (Canada) Inc')
+        quickbooks.save_links([{
+            'kind': 'customer', 'connection': 'ca', 'erp_id': 'enerstar-windows',
+            'qbo_id': '15', 'sync_token': '0', 'origin': 'qbo',
+        }])
+        imported = client.post('/api/financial/import-open-invoices', json={
+            'customer_id': 'enerstar-windows',
+        })
+        assert imported.status_code == 200, imported.get_json()
+        result = imported.get_json()
+        assert result['invoices'] == 1
+        assert 'on this card' not in result['message']
+        stored = [row for row in load_invoices() if row.get('customer_id') == 'enerstar-windows']
+        assert len(stored) == 1
+        assert stored[0]['number'] == 'CA-901'
+        assert stored[0]['issuer'] == 'ca'
+        assert stored[0]['currency'] == 'cad'
+        assert stored[0]['qbo_realm_id'] == CANADA_REALM
+        link = next(row for row in quickbooks.load_links() if row.get('kind') == 'customer')
+        assert link.get('realm_id') == CANADA_REALM
+        assert all(method == 'GET' for method, _url, _body in fake.calls)
+        assert any(CANADA_REALM in url for _method, url, _body in fake.calls)
+        assert not any(
+            US_REALM in url and 'Invoice' in url
+            for _method, url, _body in fake.calls
+        )
+        overview = client.get('/api/financial?customer_id=enerstar-windows').get_json()
+        accounts = {row['entity']: row for row in overview['credit']['by_account']}
+        assert accounts['ca']['open_receivables'] == 2635.02
+    finally:
+        quickbooks.TRANSPORT = None
+
+
+def test_stale_canada_realm_is_repaired_when_the_customer_matches(client, monkeypatch):
+    _configure(monkeypatch)
+    _enerstar()
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    fake = EnerstarQBO()
+    quickbooks.TRANSPORT = fake
+    try:
+        _save_connection('us', US_REALM, 'Ora Glass Inc')
+        _save_connection('ca', CANADA_REALM, 'Ora Glass (Canada) Inc')
+        quickbooks.save_links([{
+            'kind': 'customer', 'connection': 'ca', 'erp_id': 'enerstar-windows',
+            'qbo_id': '15', 'sync_token': '0', 'origin': 'qbo', 'realm_id': '999999',
+        }])
+        imported = client.post('/api/financial/import-open-invoices', json={
+            'customer_id': 'enerstar-windows', 'issuer': 'ca',
+        })
+        assert imported.status_code == 200, imported.get_json()
+        assert imported.get_json()['invoices'] == 1
+        link = next(row for row in quickbooks.load_links() if row.get('kind') == 'customer')
+        assert link.get('realm_id') == CANADA_REALM
+        assert [row['number'] for row in load_invoices()] == ['CA-901']
+    finally:
+        quickbooks.TRANSPORT = None
+
+
+def test_canada_link_with_the_us_realm_is_not_rewritten(client, monkeypatch):
+    _configure(monkeypatch)
+    _enerstar()
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    fake = EnerstarQBO()
+    quickbooks.TRANSPORT = fake
+    try:
+        _save_connection('us', US_REALM, 'Ora Glass Inc')
+        _save_connection('ca', CANADA_REALM, 'Ora Glass (Canada) Inc')
+        quickbooks.save_links([{
+            'kind': 'customer', 'connection': 'ca', 'erp_id': 'enerstar-windows',
+            'qbo_id': '15', 'sync_token': '0', 'origin': 'qbo', 'realm_id': US_REALM,
+        }])
+        refused = client.post('/api/financial/import-open-invoices', json={
+            'customer_id': 'enerstar-windows',
+        })
+        assert refused.status_code == 400, refused.get_json()
+        error = refused.get_json()['error']
+        assert 'Ora Glass (Canada) Inc' in error
+        assert '/quickbooks' in error
+        assert 'on this card' not in error
+        assert load_invoices() == []
+        link = next(row for row in quickbooks.load_links() if row.get('kind') == 'customer')
+        assert link.get('realm_id') == US_REALM
+        assert not any('Invoice' in url for _method, url, _body in fake.calls)
+    finally:
+        quickbooks.TRANSPORT = None
+
+
+def test_blank_realm_is_not_repaired_when_the_quickbooks_name_differs(client, monkeypatch):
+    _configure(monkeypatch)
+    _enerstar()
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    fake = EnerstarQBO(canada_name='Someone Else Ltd')
+    quickbooks.TRANSPORT = fake
+    try:
+        _save_connection('us', US_REALM, 'Ora Glass Inc')
+        _save_connection('ca', CANADA_REALM, 'Ora Glass (Canada) Inc')
+        quickbooks.save_links([{
+            'kind': 'customer', 'connection': 'ca', 'erp_id': 'enerstar-windows',
+            'qbo_id': '15', 'sync_token': '0', 'origin': 'qbo',
+        }])
+        refused = client.post('/api/financial/import-open-invoices', json={
+            'customer_id': 'enerstar-windows',
+        })
+        assert refused.status_code == 400, refused.get_json()
+        error = refused.get_json()['error']
+        assert 'Enerstar Windows' in error
+        assert 'Ora Glass (Canada) Inc' in error
+        assert '/quickbooks' in error
+        assert load_invoices() == []
+        link = next(row for row in quickbooks.load_links() if row.get('kind') == 'customer')
+        assert not link.get('realm_id')
+    finally:
+        quickbooks.TRANSPORT = None
+
+
+def test_unlinked_customer_import_names_the_quickbooks_companies(client, monkeypatch):
+    _configure(monkeypatch)
+    _enerstar()
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    fake = EnerstarQBO()
+    quickbooks.TRANSPORT = fake
+    try:
+        _save_connection('us', US_REALM, 'Ora Glass Inc')
+        _save_connection('ca', CANADA_REALM, 'Ora Glass (Canada) Inc')
+        refused = client.post('/api/financial/import-open-invoices', json={
+            'customer_id': 'enerstar-windows',
+        })
+        assert refused.status_code == 400, refused.get_json()
+        error = refused.get_json()['error']
+        assert 'Enerstar Windows' in error
+        assert 'Ora Glass Inc' in error
+        assert 'Ora Glass (Canada) Inc' in error
+        assert '/quickbooks' in error
+        assert 'on this card' not in error
+        canada = client.post('/api/financial/import-open-invoices', json={
+            'customer_id': 'enerstar-windows', 'issuer': 'ca',
+        })
+        assert canada.status_code == 400
+        assert 'Ora Glass (Canada) Inc' in canada.get_json()['error']
+        assert 'not linked on Ora Glass Inc.' not in canada.get_json()['error']
+        page = client.get('/financial?customer_id=enerstar-windows')
+        assert b'on this card' not in page.data
+        assert b'href="/quickbooks"' in page.data
+    finally:
+        quickbooks.TRANSPORT = None
+
+
+def test_one_valid_company_still_imports_when_the_other_link_is_unsafe(client, monkeypatch):
+    _configure(monkeypatch)
+    _enerstar()
+    customers = load_customers()
+    customers['enerstar-windows']['country'] = 'Canada'
+    save_customers(customers)
+    assert login(client, 'admin@oraglass.us').status_code == 302
+    fake = EnerstarQBO()
+    fake.customers[US_REALM]['15']['DisplayName'] = 'Enerstar Windows'
+    fake.customers[US_REALM]['15']['CompanyName'] = 'Enerstar Windows'
+    quickbooks.TRANSPORT = fake
+    try:
+        _save_connection('us', US_REALM, 'Ora Glass Inc')
+        _save_connection('ca', CANADA_REALM, 'Ora Glass (Canada) Inc')
+        quickbooks.save_links([
+            {
+                'kind': 'customer', 'connection': 'us', 'erp_id': 'enerstar-windows',
+                'qbo_id': '15', 'sync_token': '0', 'origin': 'qbo', 'realm_id': US_REALM,
+            },
+            {
+                'kind': 'customer', 'connection': 'ca', 'erp_id': 'enerstar-windows',
+                'qbo_id': '15', 'sync_token': '0', 'origin': 'qbo', 'realm_id': US_REALM,
+            },
+        ])
+        imported = client.post('/api/financial/import-open-invoices', json={
+            'customer_id': 'enerstar-windows',
+        })
+        assert imported.status_code == 200, imported.get_json()
+        result = imported.get_json()
+        assert result['invoices'] == 1
+        assert 'Ora Glass (Canada) Inc' in result['message']
+        assert '/quickbooks' in result['message']
+        stored = load_invoices()
+        assert [row['number'] for row in stored] == ['US-801']
+        assert stored[0]['issuer'] == 'us'
+        us_only = client.post('/api/financial/import-open-invoices', json={
+            'customer_id': 'enerstar-windows', 'issuer': 'us',
+        })
+        assert us_only.status_code == 200, us_only.get_json()
+        assert 'Canada' not in us_only.get_json()['message']
+        canada_only = client.post('/api/financial/import-open-invoices', json={
+            'customer_id': 'enerstar-windows', 'issuer': 'ca',
+        })
+        assert canada_only.status_code == 400
+        assert 'Ora Glass (Canada) Inc' in canada_only.get_json()['error']
+    finally:
+        quickbooks.TRANSPORT = None

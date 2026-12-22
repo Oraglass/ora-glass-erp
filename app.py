@@ -2482,10 +2482,11 @@ def financial_import_open_invoices():
     import quickbooks
     data = json_body() or {}
     customer_id = clean_text(data.get('customer_id'), 80)
+    issuer = clean_text(data.get('issuer'), 8).lower()
     if not customer_id:
         return json_error('Choose a customer.', 400)
     try:
-        result = quickbooks.import_open_invoices_for_customer(customer_id)
+        result = quickbooks.import_open_invoices_for_customer(customer_id, issuer=issuer)
     except quickbooks.QuickBooksError as exc:
         return json_error(str(exc), 400)
     return jsonify(result)
