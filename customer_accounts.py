@@ -199,6 +199,34 @@ def entity_for_order(customer, order):
     return home_entity(customer)
 
 
+def company_name_key(name):
+    """Compare company names without punctuation, case, or extra spaces."""
+    text = str(name or '').casefold()
+    cleaned = ''.join(ch if ch.isalnum() else ' ' for ch in text)
+    return ' '.join(cleaned.split())
+
+
+CANADA_BOOKS_KEYS = {
+    'ora glass canada',
+    'ora glass canada inc',
+}
+
+
+def is_canada_books_name(name):
+    """Ora Glass Canada, with or without Inc and parentheses."""
+    return company_name_key(name) in CANADA_BOOKS_KEYS
+
+
+def is_canada_books_customer(customer_id, customer):
+    """The Canada company as a customer of Ora Glass Inc, including a QuickBooks copy."""
+    customer = customer or {}
+    if customer.get('books_entity') == 'ca':
+        return True
+    if str(customer_id or '').strip().lower() == 'ora-glass-canada':
+        return True
+    return is_canada_books_name(customer.get('name'))
+
+
 def document_entity(row, home='us'):
     issuer = str((row or {}).get('issuer') or '').strip().lower()
     if issuer in ENTITIES:

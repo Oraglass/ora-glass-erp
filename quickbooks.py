@@ -897,9 +897,23 @@ def names_match(left, right):
     return len(short) >= 8 and (long == short or long.startswith(short + ' '))
 
 
+def _canada_books_match(name, customers):
+    """The US QuickBooks customer for Ora Glass Canada belongs on the books record."""
+    import customer_accounts
+    if _connection_key() != 'us' or not customer_accounts.is_canada_books_name(name):
+        return ''
+    for customer_id, customer in customers.items():
+        if customer_accounts.is_canada_books_customer(customer_id, customer):
+            return customer_id
+    return ''
+
+
 def suggest_match(qbo_customer, customers):
     email = (((qbo_customer.get('PrimaryEmailAddr') or {}).get('Address')) or '').strip().lower()
     name = qbo_customer.get('DisplayName') or qbo_customer.get('CompanyName') or ''
+    books_id = _canada_books_match(name, customers)
+    if books_id:
+        return books_id, 'name'
     for customer_id, customer in customers.items():
         if email and (customer.get('email') or '').strip().lower() == email:
             return customer_id, 'email'
@@ -1638,11 +1652,38 @@ def apply_import(decisions):
             if customer_id not in customers:
                 raise QuickBooksError(f'No ERP customer matches {row.get("name")}.')
         else:
-            from app import new_customer_id
-            customer_id = new_customer_id(row.get('name') or 'customer', customers)
+            import customer_accounts
+            from app import new_customer_id, reconcile_duplicate_customers
             remote = _customer_record(qbo_id)
-            customers[customer_id] = _customer_from_qbo(remote, customer_id)
-            customers[customer_id]['qbo_origin'] = True
+            display = remote.get('DisplayName') or row.get('name') or 'customer'
+            books_id = _canada_books_match(display, customers)
+            if books_id:
+                customer_id = books_id
+            elif _connection_key() == 'us' and customer_accounts.is_canada_books_name(display):
+                reconcile_duplicate_customers()
+                customers = load_customers()
+                customer_id = next(
+                    (cid for cid, customer in customers.items()
+                     if customer_accounts.is_canada_books_customer(cid, customer)),
+                    '',
+                )
+                if not customer_id:
+                    customer_id = 'ora-glass-canada' if 'ora-glass-canada' not in customers else new_customer_id('Ora Glass Canada', customers)
+                    customers[customer_id] = {
+                        'id': customer_id,
+                        'name': 'Ora Glass (Canada) Inc',
+                        'books_entity': 'ca',
+                        'country': 'Canada',
+                        'status': 'active',
+                        'tier': 'T1',
+                        'credit_currency': 'usd',
+                        'payment_terms': 'Net 30',
+                        'qbo_origin': True,
+                    }
+            else:
+                customer_id = new_customer_id(display, customers)
+                customers[customer_id] = _customer_from_qbo(remote, customer_id)
+                customers[customer_id]['qbo_origin'] = True
         upsert_link(
             'customer', customer_id, qbo_id, row.get('sync_token'), 'qbo',
             realm_id=_active_realm(), qbo_currency=row.get('currency'),
@@ -3369,10 +3410,15 @@ def push_payment(payment, force_update=False):
     missing_note = ''
     if missing:
         missing_note = 'Not applied to ' + ', '.join(str(item) for item in missing) + ' because that invoice is not in QuickBooks.'
-    customer_link = find_link('customer', erp_id=payment.get('customer_id'))
-    if not customer_link:
-        push_customer(payment.get('customer_id'))
+    books_customer = load_customers().get(payment.get('customer_id') or '') or {}
+    if books_customer.get('books_entity') == 'ca':
+        qbo_id = match_intercompany_customer() or INTERCOMPANY_QBO_CUSTOMER_ID
+        customer_link = {'qbo_id': qbo_id} if qbo_id else None
+    else:
         customer_link = find_link('customer', erp_id=payment.get('customer_id'))
+        if not customer_link:
+            push_customer(payment.get('customer_id'))
+            customer_link = find_link('customer', erp_id=payment.get('customer_id'))
     if not customer_link:
         message = f"Payment {payment.get('id')} was not sent because the customer is not in QuickBooks."
         _record_payment_sync(payment, 'error', error=message, realm_id=realm)
@@ -3561,7 +3607,8 @@ def _ingest_customer_change(row):
         customer = customers.get(link['erp_id'])
         if not customer:
             return
-        customer['name'] = row.get('DisplayName') or customer.get('name')
+        if customer.get('books_entity') != 'ca':
+            customer['name'] = row.get('DisplayName') or customer.get('name')
         email = ((row.get('PrimaryEmailAddr') or {}).get('Address')) or customer.get('email')
         customer['email'] = email
         customer['phone'] = ((row.get('PrimaryPhone') or {}).get('FreeFormNumber')) or customer.get('phone')
@@ -3569,9 +3616,42 @@ def _ingest_customer_change(row):
         save_customers(customers)
         drain_pending(row.get('Id'))
         return
-    from app import new_customer_id
+    import customer_accounts
+    from app import new_customer_id, reconcile_duplicate_customers
     customers = load_customers()
-    customer_id = new_customer_id(row.get('DisplayName') or 'customer', customers)
+    display = row.get('DisplayName') or 'customer'
+    books_id = _canada_books_match(display, customers)
+    if not books_id and _connection_key() == 'us' and customer_accounts.is_canada_books_name(display):
+        reconcile_duplicate_customers()
+        customers = load_customers()
+        books_id = next(
+            (cid for cid, customer in customers.items()
+             if customer_accounts.is_canada_books_customer(cid, customer)),
+            '',
+        )
+        if not books_id:
+            books_id = 'ora-glass-canada' if 'ora-glass-canada' not in customers else new_customer_id('Ora Glass Canada', customers)
+            customers[books_id] = {
+                'id': books_id,
+                'name': 'Ora Glass (Canada) Inc',
+                'books_entity': 'ca',
+                'country': 'Canada',
+                'status': 'active',
+                'tier': 'T1',
+                'credit_currency': 'usd',
+                'payment_terms': 'Net 30',
+            }
+    if books_id:
+        customers[books_id]['qbo_id'] = str(row.get('Id'))
+        save_customers(customers)
+        upsert_link(
+            'customer', books_id, row.get('Id'), row.get('SyncToken'), 'qbo',
+            qbo_currency=(row.get('CurrencyRef') or {}).get('value'),
+        )
+        log('info', f"Linked {display} from QuickBooks to the Canada books customer.")
+        drain_pending(row.get('Id'))
+        return
+    customer_id = new_customer_id(display, customers)
     customers[customer_id] = _customer_from_qbo(row, customer_id)
     customers[customer_id]['qbo_id'] = str(row.get('Id'))
     save_customers(customers)
