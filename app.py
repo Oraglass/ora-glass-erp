@@ -8058,6 +8058,187 @@ def get_quotes():
     return jsonify(filter_quote_rows(visible))
 
 
+def _repoint_customer_rows(rows, old_id, new_id):
+    changed = False
+    for row in rows or []:
+        if isinstance(row, dict) and row.get('customer_id') == old_id:
+            row['customer_id'] = new_id
+            changed = True
+    return changed
+
+
+def _absorb_customer_accounts(canonical, duplicate):
+    """Keep both issuing companies when two records for one customer are joined."""
+    import customer_accounts
+    if canonical.get('books_entity') or duplicate.get('books_entity'):
+        return
+    customer_accounts.ensure_accounts(canonical)
+    customer_accounts.ensure_accounts(duplicate)
+    accounts = canonical.setdefault('accounts', {})
+    for entity, row in (duplicate.get('accounts') or {}).items():
+        if entity not in customer_accounts.ENTITIES or not isinstance(row, dict):
+            continue
+        current = accounts.get(entity)
+        if not isinstance(current, dict):
+            accounts[entity] = dict(row)
+            continue
+        if not current.get('qbo_id') and row.get('qbo_id'):
+            current['qbo_id'] = row.get('qbo_id')
+
+
+def _customer_activity(customer_id, invoices, payments):
+    count = 0
+    for row in invoices or []:
+        if isinstance(row, dict) and row.get('customer_id') == customer_id:
+            count += 1
+    for row in payments or []:
+        if isinstance(row, dict) and row.get('customer_id') == customer_id:
+            count += 1
+    return count
+
+
+def _canonical_customer_id(ids, customers, invoices, payments):
+    def score(customer_id):
+        customer = customers.get(customer_id) or {}
+        return (
+            1 if customer.get('books_entity') == 'ca' else 0,
+            1 if customer_id == 'ora-glass-canada' else 0,
+            0 if re.search(r'-\d+$', customer_id) else 1,
+            _customer_activity(customer_id, invoices, payments),
+            customer_id,
+        )
+    return max(ids, key=score)
+
+
+def reconcile_duplicate_customers():
+    """Join customer records that are the same company.
+
+    Ora Glass Canada can be stored as the books customer and again as a
+    QuickBooks import. Other companies can also be saved twice, once for each
+    issuer. The payment list reads these records, so the copies are joined
+    before that list is built. Invoices, payments, and QuickBooks links move
+    onto the record that stays.
+    """
+    import customer_accounts
+    import quickbooks
+    from storage import load_quotes, load_racks, load_users, save_quotes, save_racks, save_users
+
+    customers = load_customers()
+    invoices = load_invoices()
+    payments = load_payments()
+    groups = {}
+    for customer_id, customer in customers.items():
+        if not isinstance(customer, dict):
+            continue
+        if customer_accounts.is_canada_books_customer(customer_id, customer):
+            key = 'canada-books'
+        else:
+            name_key = customer_accounts.company_name_key(customer.get('name'))
+            if not name_key:
+                continue
+            key = 'name:' + name_key
+        groups.setdefault(key, []).append(customer_id)
+
+    replacements = {}
+    stamped = False
+    for key, ids in groups.items():
+        if key == 'canada-books':
+            keeper = _canonical_customer_id(ids, customers, invoices, payments)
+            kept = customers[keeper]
+            if (
+                kept.get('id') != keeper
+                or kept.get('books_entity') != 'ca'
+                or kept.get('name') != 'Ora Glass (Canada) Inc'
+                or not kept.get('status')
+            ):
+                stamped = True
+            kept['id'] = keeper
+            kept['books_entity'] = 'ca'
+            kept['name'] = 'Ora Glass (Canada) Inc'
+            kept['status'] = kept.get('status') or 'active'
+            for customer_id in ids:
+                if customer_id != keeper:
+                    replacements[customer_id] = keeper
+            continue
+        if len(ids) < 2:
+            continue
+        keeper = _canonical_customer_id(ids, customers, invoices, payments)
+        for customer_id in ids:
+            if customer_id == keeper:
+                continue
+            _absorb_customer_accounts(customers[keeper], customers[customer_id])
+            replacements[customer_id] = keeper
+
+    if not replacements and not stamped:
+        return None
+
+    orders = load_orders()
+    quotes = load_quotes()
+    users = load_users()
+    racks = load_racks()
+    links = quickbooks.load_links()
+    invoices_changed = payments_changed = orders_changed = quotes_changed = False
+    users_changed = racks_changed = links_changed = False
+
+    for old_id, new_id in replacements.items():
+        invoices_changed = _repoint_customer_rows(invoices, old_id, new_id) or invoices_changed
+        payments_changed = _repoint_customer_rows(payments, old_id, new_id) or payments_changed
+        orders_changed = _repoint_customer_rows(orders, old_id, new_id) or orders_changed
+        quotes_changed = _repoint_customer_rows(quotes, old_id, new_id) or quotes_changed
+        for user in users.values():
+            if isinstance(user, dict) and user.get('customer_id') == old_id:
+                user['customer_id'] = new_id
+                users_changed = True
+        for rack in racks.values():
+            if isinstance(rack, dict) and rack.get('customer_id') == old_id:
+                rack['customer_id'] = new_id
+                racks_changed = True
+        kept_links = {
+            (row.get('connection') or 'us')
+            for row in links
+            if row.get('kind') == 'customer' and str(row.get('erp_id') or '') == new_id
+        }
+        kept_links_rows = []
+        for row in links:
+            if row.get('kind') == 'customer' and str(row.get('erp_id') or '') == old_id:
+                connection = row.get('connection') or 'us'
+                if connection in kept_links:
+                    links_changed = True
+                    continue
+                row['erp_id'] = new_id
+                kept_links.add(connection)
+                links_changed = True
+            kept_links_rows.append(row)
+        links = kept_links_rows
+        duplicate = customers.get(old_id) or {}
+        canonical = customers.get(new_id) or {}
+        if not canonical.get('qbo_id') and duplicate.get('qbo_id'):
+            canonical['qbo_id'] = duplicate.get('qbo_id')
+        customers.pop(old_id, None)
+
+    if invoices_changed:
+        save_invoices(invoices)
+    if payments_changed:
+        save_payments(payments)
+    if orders_changed:
+        save_orders(orders)
+    if quotes_changed:
+        save_quotes(quotes)
+    if users_changed:
+        save_users(users)
+    if racks_changed:
+        save_racks(racks)
+    if links_changed:
+        quickbooks.save_links(links)
+    save_customers(customers)
+    canada_id = next(
+        (customer_id for customer_id, customer in customers.items()
+         if isinstance(customer, dict) and customer.get('books_entity') == 'ca'),
+        None,
+    )
+    return canada_id
+
+
 def _issuer_choices(customer_id, customer, invoices, payments):
     """Companies this customer can be filtered by.
 
@@ -8065,8 +8246,12 @@ def _issuer_choices(customer_id, customer, invoices, payments):
     that company, even when the account record was never added.
     """
     import customer_accounts
-    customer_accounts.ensure_accounts(customer)
     found = []
+    if customer.get('books_entity') == 'ca':
+        # Ora Glass Inc bills the Canada company. That record has no selling account.
+        found.append('us')
+    else:
+        customer_accounts.ensure_accounts(customer)
     for entity in customer_accounts.ENTITIES:
         if customer_accounts.account(customer, entity):
             found.append(entity)
@@ -8100,11 +8285,14 @@ def order_customer_choices():
         or user_has_module(user, 'invoices') or user_has_module(user, 'financial')
     ):
         return json_error('Access denied', 403)
+    reconcile_duplicate_customers()
     tiers = load_tiers()
     invoices = load_invoices()
     payments = load_payments()
     rows = []
     for customer_id, customer in load_customers().items():
+        if customer.get('status') == 'inactive':
+            continue
         tier = customer.get('tier') or ''
         known = tier if tier in tiers else ''
         rows.append({
@@ -13868,6 +14056,7 @@ def _finish_invoice(stored, user):
 
 
 def _canada_books_customer():
+    reconcile_duplicate_customers()
     customers = load_customers()
     for customer_id, customer in customers.items():
         if customer.get('books_entity') == 'ca':
@@ -15942,6 +16131,12 @@ def _payment_issuer(currency):
 def _company_for_unallocated_payment(customer, currency, requested_issuer):
     """A payment with no invoices still has to land on one company account."""
     import customer_accounts
+    if customer.get('books_entity') == 'ca':
+        if str(currency or '').lower() != 'usd':
+            return None, 'Ora Glass (Canada) Inc is billed in USD by Ora Glass Inc.'
+        if requested_issuer in {'', 'us'}:
+            return 'us', None
+        return None, 'That invoice belongs to the other Ora Glass company.'
     if requested_issuer in customer_accounts.ENTITIES:
         _row, error = customer_accounts.require_account(customer, requested_issuer, currency)
         if error:
