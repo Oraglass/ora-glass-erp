@@ -2136,6 +2136,9 @@ def quote_template_context(user):
                 'tax_regime': quickbooks.configured_tax_regime(customer, tax_settings, tax_choices, tax_exempt_code),
             }
             for customer_id, customer in sorted(customers.items(), key=lambda item: ((item[1] or {}).get('name') or '').lower())
+            if isinstance(customer, dict)
+            and customer.get('status') != 'inactive'
+            and not __import__('customer_accounts').is_issuing_company_customer(customer_id, customer)
         ] if user.get('role') != 'customer' else [],
         'temper_switch': temper_switch_map(glass),
         'import_glass': [item.get('name') for item in glass],
@@ -8240,18 +8243,19 @@ def reconcile_duplicate_customers():
     return canada_id
 
 
-def _issuer_choices(customer_id, customer, invoices, payments):
+def _issuer_choices(customer_id, customer, invoices, payments, orders=None, links=None):
     """Companies this customer can be filtered by.
 
-    A formal account counts. So does an invoice or payment already stored for
-    that company, even when the account record was never added.
+    A formal account counts. So does an order, invoice, payment, or QuickBooks
+    link already stored for that company, even when the account record was
+    never added. A customer with no issuer yet stays available to both.
     """
     import customer_accounts
     found = []
-    if customer.get('books_entity') == 'ca':
+    if customer.get('books_entity') == 'ca' or customer_accounts.is_canada_books_customer(customer_id, customer):
         # Ora Glass Inc bills the Canada company. That record has no selling account.
         found.append('us')
-    else:
+    elif not customer_accounts.is_us_books_customer(customer_id, customer):
         customer_accounts.ensure_accounts(customer)
     for entity in customer_accounts.ENTITIES:
         if customer_accounts.account(customer, entity):
@@ -8269,10 +8273,26 @@ def _issuer_choices(customer_id, customer, invoices, payments):
         if stored not in customer_accounts.ENTITIES:
             stored = 'ca' if str(payment.get('currency') or '').lower() == 'cad' else 'us'
         found.append(stored)
+    for order in orders or []:
+        if not isinstance(order, dict) or order.get('customer_id') != customer_id:
+            continue
+        if str(order.get('status') or '').lower() == 'voided':
+            continue
+        found.append(customer_accounts.document_entity(order, customer_accounts.home_entity(customer)))
+    for link in links or []:
+        if not isinstance(link, dict) or link.get('kind') != 'customer':
+            continue
+        if str(link.get('erp_id') or '') != str(customer_id):
+            continue
+        connection = str(link.get('connection') or 'us').lower()
+        if connection in customer_accounts.ENTITIES:
+            found.append(connection)
     choices = []
     for entity in found:
-        if entity not in choices:
+        if entity in customer_accounts.ENTITIES and entity not in choices:
             choices.append(entity)
+    if not choices and not customer_accounts.is_issuing_company_customer(customer_id, customer):
+        return list(customer_accounts.ENTITIES)
     return choices
 
 
@@ -8287,13 +8307,20 @@ def order_customer_choices():
     ):
         return json_error('Access denied', 403)
     reconcile_duplicate_customers()
+    import customer_accounts
+    import quickbooks
     tiers = load_tiers()
     invoices = load_invoices()
     payments = load_payments()
+    orders = load_orders()
+    links = quickbooks.load_links()
     rows = []
     for customer_id, customer in load_customers().items():
         if customer.get('status') == 'inactive':
             continue
+        if customer_accounts.is_us_books_customer(customer_id, customer):
+            continue
+        intercompany = customer_accounts.is_canada_books_customer(customer_id, customer)
         tier = customer.get('tier') or ''
         known = tier if tier in tiers else ''
         rows.append({
@@ -8305,7 +8332,8 @@ def order_customer_choices():
             'province': customer.get('province') or '',
             'country': customer.get('country') or '',
             'currency': _required_currency(customer),
-            'accounts': _issuer_choices(customer_id, customer, invoices, payments),
+            'accounts': _issuer_choices(customer_id, customer, invoices, payments, orders, links),
+            'intercompany': intercompany,
         })
     rows.sort(key=lambda row: (row['name'].lower(), row['id']))
     return jsonify(rows)

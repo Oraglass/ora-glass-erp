@@ -81,7 +81,9 @@ def test_all_issuers_lists_ora_glass_canada_once(client):
     assert canada[0]['id'] == 'ora-glass-canada'
     assert canada[0]['name'] == 'Ora Glass (Canada) Inc'
     assert canada[0]['accounts'] == ['us']
+    assert canada[0]['intercompany'] is True
     assert [row['name'] for row in rows].count('Harbor Glass') == 1
+    assert all(row['name'] != 'Ora Glass Inc' for row in rows)
     customers = load_customers()
     assert 'ora-glass-canada-2' not in customers
     assert customers['ora-glass-canada']['books_entity'] == 'ca'
@@ -220,7 +222,9 @@ def test_quickbooks_canada_customer_links_to_the_books_record(client):
         link = quickbooks.find_link('customer', erp_id='ora-glass-canada')
     assert link['qbo_id'] == '88'
     rows = client.get('/api/order-customers').get_json()
-    assert [row['name'] for row in rows if 'canada' in row['name'].lower()] == ['Ora Glass (Canada) Inc']
+    canada = [row for row in rows if 'canada' in row['name'].lower()]
+    assert [row['name'] for row in canada] == ['Ora Glass (Canada) Inc']
+    assert canada[0]['intercompany'] is True
 
 
 def test_canada_books_customer_reuses_an_imported_ora_glass_canada(client):

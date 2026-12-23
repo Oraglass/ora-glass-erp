@@ -210,11 +210,27 @@ CANADA_BOOKS_KEYS = {
     'ora glass canada',
     'ora glass canada inc',
 }
+US_BOOKS_KEYS = {
+    'ora glass inc',
+    'ora glass us',
+    'ora glass usa',
+    'ora glass united states',
+}
+US_BOOKS_IDS = {
+    'ora-glass-inc',
+    'ora-glass-us',
+    'ora-glass-usa',
+}
 
 
 def is_canada_books_name(name):
     """Ora Glass Canada, with or without Inc and parentheses."""
     return company_name_key(name) in CANADA_BOOKS_KEYS
+
+
+def is_us_books_name(name):
+    """Ora Glass Inc, including a US or USA suffix."""
+    return company_name_key(name) in US_BOOKS_KEYS
 
 
 def is_canada_books_customer(customer_id, customer):
@@ -225,6 +241,21 @@ def is_canada_books_customer(customer_id, customer):
     if str(customer_id or '').strip().lower() == 'ora-glass-canada':
         return True
     return is_canada_books_name(customer.get('name'))
+
+
+def is_us_books_customer(customer_id, customer):
+    """Ora Glass Inc stored as a customer record. It is an issuer, not a buyer."""
+    customer = customer or {}
+    if customer.get('books_entity') == 'us':
+        return True
+    if str(customer_id or '').strip().lower() in US_BOOKS_IDS:
+        return True
+    return is_us_books_name(customer.get('name'))
+
+
+def is_issuing_company_customer(customer_id, customer):
+    """True for either Ora Glass issuing company saved as a customer."""
+    return is_us_books_customer(customer_id, customer) or is_canada_books_customer(customer_id, customer)
 
 
 def document_entity(row, home='us'):

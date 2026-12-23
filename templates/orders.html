@@ -1741,7 +1741,7 @@ async function loadCustomers() {
   const select = document.getElementById('order-customer');
   if (!select) return;
   const current = select.value;
-  select.innerHTML = '<option value="">All customers</option>' + rows.map(row => {
+  select.innerHTML = '<option value="">All customers</option>' + rows.filter(row => !row.intercompany).map(row => {
     const label = row.name;
     return '<option value="' + esc(row.id) + '">' + esc(label) + '</option>';
   }).join('');
