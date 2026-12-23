@@ -106,10 +106,10 @@ def _collapse(text):
 def glass_token(name, tempered=False):
     """ERP glass name to the production makeup token. Jumbo and Large share the lite name."""
     text = _collapse(name).replace(' Jumbo', '').replace(' Large', '').replace(' / sqf', '')
-    match = re.search(r'(\d+)mm', text)
+    match = re.search(r'(\d+(?:\.\d+)?)mm', text)
     if not match:
         return ''
-    rest = _collapse(re.sub(r'\d+mm', '', text))
+    rest = _collapse(re.sub(r'\d+(?:\.\d+)?mm', '', text))
     token = f'{match.group(1)}mm{rest}'
     if tempered:
         token += ' Tempered'

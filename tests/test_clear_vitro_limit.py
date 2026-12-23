@@ -29,12 +29,13 @@ def test_regular_clear_limits_come_from_the_workbook_sheet_size():
     sheets = _workbook_sheets()
     regular = {name: size for name, size in sheets.items() if is_regular_clear(name)}
     assert regular == {
-        'Clear Glass 4mm': (130, 84),
-        'Clear Glass 5mm': (144, 84),
-        'Clear Glass 6mm': (144, 96),
-        'Clear Glass 8mm': (144, 96),
-        'Clear Glass 10mm': (144, 96),
-        'Clear Glass 12mm': (144, 96),
+        'Clear Glass 3mm': (144, 102),
+        'Clear Glass 4mm': (144, 102),
+        'Clear Glass 5mm': (144, 102),
+        'Clear Glass 6mm': (204, 130),
+        'Clear Glass 8mm': (204, 130),
+        'Clear Glass 10mm': (204, 130),
+        'Clear Glass 12mm': (204, 130),
     }
     large = {name: size for name, size in sheets.items() if 'Clear Glass' in name and 'Large' in name}
     assert large == {
@@ -43,11 +44,11 @@ def test_regular_clear_limits_come_from_the_workbook_sheet_size():
         'Clear Glass 10mm Large': (204, 130),
         'Clear Glass 12mm Large': (204, 130),
     }
-    assert exceeds_regular_clear_limit('Clear Glass 6mm', '144"x96"', 145, 40)
-    assert exceeds_regular_clear_limit('Clear Glass 4mm', '130"x84"', 85, 131)
-    assert not exceeds_regular_clear_limit('Clear Glass 6mm', '144"x96"', 96, 144)
-    assert not exceeds_regular_clear_limit('Clear Glass 6mm', '144"x96"', 144, 96)
-    assert exceeds_regular_clear_limit('Clear Glass 6mm', '144"x96"', 3658, 1000, 'mm')
+    assert exceeds_regular_clear_limit('Clear Glass 6mm', '204"x130"', 205, 40)
+    assert exceeds_regular_clear_limit('Clear Glass 4mm', '144"x102"', 103, 145)
+    assert not exceeds_regular_clear_limit('Clear Glass 6mm', '204"x130"', 130, 204)
+    assert not exceeds_regular_clear_limit('Clear Glass 6mm', '204"x130"', 204, 130)
+    assert exceeds_regular_clear_limit('Clear Glass 6mm', '204"x130"', 5300, 1000, 'mm')
     assert not exceeds_regular_clear_limit('Clear Glass 6mm Large', '204"x130"', 200, 100)
     assert not exceeds_regular_clear_limit('Bronze 6mm', '130"x96"', 200, 100)
     names = list(sheets)
@@ -55,6 +56,7 @@ def test_regular_clear_limits_come_from_the_workbook_sheet_size():
     assert clear_vitro_for('Clear Glass 8mm', names) == 'Clear Glass 8mm Large'
     assert clear_vitro_for('Clear Glass 10mm', names) == 'Clear Glass 10mm Large'
     assert clear_vitro_for('Clear Glass 12mm', names) == 'Clear Glass 12mm Large'
+    assert clear_vitro_for('Clear Glass 3mm', names) == ''
     assert clear_vitro_for('Clear Glass 4mm', names) == ''
     assert clear_vitro_for('Clear Glass 5mm', names) == ''
     assert clear_vitro_label('Clear Glass 6mm Large') == 'Clear Vitro 6mm'
@@ -71,8 +73,12 @@ def test_size_tab_holds_the_price_until_clear_vitro_is_chosen(client):
     assert "document.getElementById('size-result').style.display = 'none'" in page
     assert 'function switchLineToClearVitro(index)' in page
     assert 'sizeQuoteItems[index]' in page
-    assert 'value="Clear Glass 6mm" data-size="144&#34;x96&#34;" data-regular-clear="yes" data-vitro="Clear Glass 6mm Large"' in page
-    assert 'value="Clear Glass 4mm" data-size="130&#34;x84&#34;" data-regular-clear="yes" data-vitro=""' in page
+    assert 'value="Clear Glass 6mm" data-size="204&#34;x130&#34;" data-regular-clear="yes" data-vitro="Clear Glass 6mm Large"' in page
+    assert 'value="Clear Glass 4mm" data-size="144&#34;x102&#34;" data-regular-clear="yes" data-vitro=""' in page
+    assert 'value="Clear Glass 3mm" data-size="144&#34;x102&#34;" data-regular-clear="yes" data-vitro=""' in page
+    assert 'Ultra Clear 6mm' in page
+    assert 'ClimaGuard 55 Clear 4mm' in page
+    assert 'ClimaGuard 55 HT Clear 4mm' in page
     assert 'value="Clear Glass 6mm Large" data-size="204&#34;x130&#34;" data-regular-clear="" data-vitro="">Clear Vitro 6mm' in page
     priced = client.post('/api/calculate', json={
         'glass1': 'Clear Glass 6mm', 'temper1': 'n/a', 'tier': 'T2',
@@ -97,7 +103,7 @@ def test_excel_and_csv_imports_note_oversized_clear_and_keep_it(client):
         'header_row': 1,
         'columns': {'width': 'Width', 'height': 'Height', 'qty': 'Qty', 'glass': 'Glass', 'spacer': 'Spacer', 'mark': 'Mark'},
     })
-    csv_text = 'Mark,Width,Height,Qty,Glass,Spacer\nW1,160,100,1,Clear Glass 6mm,\n'
+    csv_text = 'Mark,Width,Height,Qty,Glass,Spacer\nW1,210,100,1,Clear Glass 6mm,\n'
     uploaded = _upload(client, 'oversized.csv', csv_text.encode(), customer_id='harbor')
     assert uploaded.status_code == 200, uploaded.get_json()
     line = uploaded.get_json()['lines'][0]
@@ -117,7 +123,7 @@ def test_excel_and_csv_imports_note_oversized_clear_and_keep_it(client):
         'currency': 'usd',
         'project': 'Wide clear',
         'lines': [{
-            'mark': 'W1', 'width': 160, 'height': 100, 'qty': 1,
+            'mark': 'W1', 'width': 210, 'height': 100, 'qty': 1,
             'glass_product': 'Clear Glass 6mm', 'glass_name': 'Clear Glass 6mm',
         }],
     })

@@ -126,13 +126,13 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 {% elif tab == 'glass' %}
 {% set _glass_lens = glass_rows|map(attribute='name')|map('length')|list %}
 {% set glass_name_ch = ((_glass_lens or [16])|max) + 3 %}
-<p class="note">Each glass row is seeded from the pricing workbook. Base used is the price the sell formula multiplies: raw price &times; (1 + tariff %) &times; (1 + waste %). Saving a row recomputes that base only when the raw price, tariff, or waste changed. In price = no keeps the row out of new calculations. Deactivate hides it as well. The second copy of a duplicated workbook name stays out of the price. Quotes and orders already saved keep their prices.</p>
+<p class="note">Each glass row is seeded from the pricing workbook. Base used is the price the sell formula multiplies: raw price &times; (1 + surcharge %) &times; (1 + waste %). Saving a row recomputes that base only when the raw price, surcharge, or waste changed. In price = no keeps the row out of new calculations. Deactivate hides it as well. The second copy of a duplicated workbook name stays out of the price. Quotes and orders already saved keep their prices.</p>
 <p class="note">Seeded from {{ catalog_source }}.</p>
 <form method="post">
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <input type="hidden" name="action" value="glass">
 <div class="sheet"><table class="cols">
-<thead><tr><th>Name</th><th>Thickness</th><th>Sheet W</th><th>Sheet H</th><th>Raw $/sqf</th><th>Tariff %</th><th>Waste %</th><th>Base used</th><th>Temperable</th><th>Annealed</th><th>In price</th><th>Active</th></tr></thead>
+<thead><tr><th>Name</th><th>Thickness</th><th>Sheet W</th><th>Sheet H</th><th>Raw $/sqf</th><th>Surcharge %</th><th>Waste %</th><th>Base used</th><th>Temperable</th><th>Annealed</th><th>In price</th><th>Active</th></tr></thead>
 <tbody>
 {% for row in glass_rows %}
 <tr>
@@ -141,7 +141,7 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 <td><input class="w-dim" name="sheet_width" value="{{ row.sheet_width }}" aria-label="Sheet width"></td>
 <td><input class="w-dim" name="sheet_height" value="{{ row.sheet_height }}" aria-label="Sheet height"></td>
 <td><input class="w-money" name="raw_price" value="{{ row.raw_price }}" aria-label="Raw price"></td>
-<td><input class="w-pct" name="tariff_percent" value="{{ row.tariff_percent }}" aria-label="Tariff percent"></td>
+<td><input class="w-pct" name="tariff_percent" value="{{ row.tariff_percent }}" aria-label="Surcharge percent"></td>
 <td><input class="w-pct" name="waste_percent" value="{{ row.waste_percent }}" aria-label="Waste percent"></td>
 <td>{{ '%.5f'|format(row.base_price) }}{% if row.note %}<div class="note off">{{ row.note }}</div>{% endif %}</td>
 <td><select class="w-yn" name="temperable" aria-label="Temperable"><option value="yes" {% if row.temperable %}selected{% endif %}>yes</option><option value="no" {% if not row.temperable %}selected{% endif %}>no</option></select></td>
@@ -159,7 +159,7 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 <div><label>Sheet W</label><input class="w-dim fit" name="new_sheet_width" aria-label="New sheet width"></div>
 <div><label>Sheet H</label><input class="w-dim fit" name="new_sheet_height" aria-label="New sheet height"></div>
 <div><label>Raw $/sqf</label><input class="w-money fit" name="new_raw_price" aria-label="New raw price"></div>
-<div><label>Tariff %</label><input class="w-pct fit" name="new_tariff_percent" aria-label="New tariff"></div>
+<div><label>Surcharge %</label><input class="w-pct fit" name="new_tariff_percent" aria-label="New surcharge"></div>
 <div><label>Waste %</label><input class="w-pct fit" name="new_waste_percent" aria-label="New waste"></div>
 <div><label>Temperable</label><select class="w-yn fit" name="new_temperable"><option value="yes">yes</option><option value="no">no</option></select></div>
 <div><label>Annealed</label><select class="w-yn fit" name="new_annealed"><option value="yes">yes</option><option value="no">no</option></select></div>
@@ -204,7 +204,7 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 </label>
 {% endfor %}
 <div class="sheet"><table class="cols">
-<thead><tr><th>Name</th><th>Kind</th><th>Raw $/ft</th><th>Labour add-on</th><th>$/set</th><th>Spacer mm</th><th>Resulting $/sqf</th><th>Tariff %</th><th>Waste %</th><th>Base used</th><th>In price</th><th>Active</th></tr></thead>
+<thead><tr><th>Name</th><th>Kind</th><th>Raw $/ft</th><th>Labour add-on</th><th>$/set</th><th>Spacer mm</th><th>Resulting $/sqf</th><th>Surcharge %</th><th>Waste %</th><th>Base used</th><th>In price</th><th>Active</th></tr></thead>
 <tbody>
 {% for row in component_rows %}
 <tr>
@@ -215,7 +215,7 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 <td><input class="w-set" name="price_per_set" value="{{ row.price_per_set }}" aria-label="Price per set"></td>
 <td><input class="w-mm" name="spacer_width_mm" value="{{ row.spacer_width_mm }}" aria-label="Spacer width mm"></td>
 <td>{% if row.kind in ('spacer', 'sealant') %}<input type="hidden" name="raw_price" value="{{ row.raw_price }}"><input class="w-money" value="{{ '%.5f'|format(row.raw_price or 0) }}" readonly tabindex="-1" aria-label="Raw price per sqf">{% else %}<input class="w-money" name="raw_price" value="{{ row.raw_price }}" aria-label="Raw price per sqf">{% endif %}</td>
-<td><input class="w-pct" name="tariff_percent" value="{{ row.tariff_percent }}" aria-label="Tariff percent"></td>
+<td><input class="w-pct" name="tariff_percent" value="{{ row.tariff_percent }}" aria-label="Surcharge percent"></td>
 <td><input class="w-pct" name="waste_percent" value="{{ row.waste_percent }}" aria-label="Waste percent"></td>
 <td>{{ '%.5f'|format(row.base_price) }}{% if row.note %}<div class="note off">{{ row.note }}</div>{% endif %}</td>
 <td><select class="w-yn" name="in_price" aria-label="In price"><option value="yes" {% if row.in_price %}selected{% endif %}>yes</option><option value="no" {% if not row.in_price %}selected{% endif %}>no</option></select></td>
@@ -232,7 +232,7 @@ label{display:block;font-size:12px;color:#666;font-weight:600;margin-bottom:4px}
 <div><label>$/set</label><input class="w-set fit" name="new_price_per_set" aria-label="New price per set"></div>
 <div><label>Spacer mm</label><input class="w-mm fit" name="new_spacer_width_mm" aria-label="New spacer width"></div>
 <div><label>Raw $/sqf</label><input class="w-money fit" name="new_raw_price" aria-label="New component raw price"></div>
-<div><label>Tariff %</label><input class="w-pct fit" name="new_tariff_percent"></div>
+<div><label>Surcharge %</label><input class="w-pct fit" name="new_tariff_percent" aria-label="New surcharge"></div>
 <div><label>Waste %</label><input class="w-pct fit" name="new_waste_percent"></div>
 <div><label>In price</label><select class="w-yn fit" name="new_in_price"><option value="no">no</option><option value="yes">yes</option></select></div>
 </div>

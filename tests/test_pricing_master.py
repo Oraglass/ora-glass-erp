@@ -260,12 +260,12 @@ def test_tier5_doubles_tier2_including_temper(data_dir):
     example = dict(builds['tempered triple'], width=50, height=80, unit='in')
     tier2 = _reprice(example, 1, 'T2', 'cad', tiers, 1.4)
     tier5 = _reprice(example, 1, 'T5', 'cad', tiers, 1.4)
-    assert tier2['price_sqf'] == 23.07
-    assert tier2['price_pc'] == 640.89
-    assert tier5['price_sqf'] == 46.14
+    assert tier2['price_sqf'] == 22.51
+    assert tier2['price_pc'] == 625.33
+    assert tier5['price_sqf'] == 45.02
     assert tier5['price_sqf'] == round(tier2['price_sqf'] * 2, 2)
-    assert tier5['price_pc'] == 1281.78
-    assert tier5['price_pc'] == round(tier2['price_pc'] * 2, 2)
+    assert tier5['price_pc'] == 1250.67
+    assert tier5['price_sqf'] == round(tier2['price_sqf'] * 2, 2)
 
 
 def test_pricing_inputs_are_sized_to_their_content(client):

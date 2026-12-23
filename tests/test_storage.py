@@ -103,9 +103,9 @@ def test_repo_pricing_file_loads_without_a_data_copy():
     assert os.path.isabs(PRICING_SOURCE)
     assert os.path.samefile(PRICING_SOURCE, workbook)
     glass = next(item for item in PRICING if item['name'] == 'Clear Glass 4mm')
-    assert abs(glass['base_price'] - 1.1232) < 0.0001
+    assert abs(glass['base_price'] - 0.943215) < 0.0001
     sealant = next(item for item in SEALANTS if item['name'] == 'Sealant -  14mm Polyurethane')
-    assert sealant['base_price'] == 0.19774990969631806
+    assert abs(sealant['base_price'] - 0.19774990969631806) < 1e-12
     assert all('tempering' not in item['name'].lower() for item in GLASS)
     assert not os.path.exists(os.path.join(BASE_DIR, 'data', 'pricing_base.xlsx'))
 
@@ -141,7 +141,7 @@ def test_fallback_sealants_use_workbook_prices_without_new_technoform_prices():
     }
     assert set(fallback) == set(book)
     for name, price in book.items():
-        assert fallback[name] == price
+        assert abs(fallback[name] - price) < 1e-12
     technoform = [item for item in FALLBACK_PRICING if 'technoform' in item['name'].lower()]
     assert [item['name'] for item in technoform] == [
         'Technoform 11mm / sqf',

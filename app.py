@@ -3796,7 +3796,7 @@ def pricing_admin():
             _save_markups(user)
             return redirect(url_for('pricing_admin', tab='markups'))
         if action == 'glass':
-            rows = _material_posts(('id', 'name', 'thickness', 'sheet_width', 'sheet_height', 'raw_price', 'tariff_percent', 'waste_percent', 'temperable', 'annealed', 'in_price', 'active'), 'glass')
+            rows = _material_posts(('id', 'name', 'thickness', 'sheet_width', 'sheet_height', 'raw_price', 'tariff_percent', 'surcharge_percent', 'tariff_pct', 'tariff', 'waste_percent', 'temperable', 'annealed', 'in_price', 'active'), 'glass')
             new_name = clean_text(request.form.get('new_name'), 120)
             if new_name:
                 rows.append({
@@ -3806,7 +3806,7 @@ def pricing_admin():
                     'sheet_width': request.form.get('new_sheet_width'),
                     'sheet_height': request.form.get('new_sheet_height'),
                     'raw_price': request.form.get('new_raw_price'),
-                    'tariff_percent': request.form.get('new_tariff_percent'),
+                    'tariff_percent': request.form.get('new_tariff_percent') or request.form.get('new_surcharge_percent'),
                     'waste_percent': request.form.get('new_waste_percent'),
                     'temperable': _flag(request.form.get('new_temperable')),
                     'annealed': _flag(request.form.get('new_annealed')),
@@ -3821,7 +3821,7 @@ def pricing_admin():
             flash('Tempering add-ons saved. Saved quotes and orders keep their prices.', 'success')
             return redirect(url_for('pricing_admin', tab='temper'))
         if action == 'components':
-            rows = _material_posts(('id', 'name', 'price_per_ft', 'foot_factor', 'price_per_set', 'spacer_width_mm', 'raw_price', 'tariff_percent', 'waste_percent', 'in_price', 'active'), None)
+            rows = _material_posts(('id', 'name', 'price_per_ft', 'foot_factor', 'price_per_set', 'spacer_width_mm', 'raw_price', 'tariff_percent', 'surcharge_percent', 'tariff_pct', 'tariff', 'waste_percent', 'in_price', 'active'), None)
             new_name = clean_text(request.form.get('new_name'), 120)
             if new_name:
                 kind = clean_text(request.form.get('new_kind'), 20)
@@ -3834,7 +3834,7 @@ def pricing_admin():
                     'price_per_set': request.form.get('new_price_per_set'),
                     'spacer_width_mm': request.form.get('new_spacer_width_mm'),
                     'raw_price': request.form.get('new_raw_price'),
-                    'tariff_percent': request.form.get('new_tariff_percent'),
+                    'tariff_percent': request.form.get('new_tariff_percent') or request.form.get('new_surcharge_percent'),
                     'waste_percent': request.form.get('new_waste_percent'),
                     'in_price': _flag(request.form.get('new_in_price')),
                     'active': True,
@@ -3873,6 +3873,10 @@ def _material_posts(fields, kind):
         for key in ('sheet_width', 'sheet_height', 'raw_price', 'tariff_percent', 'waste_percent', 'price_per_ft', 'foot_factor', 'price_per_set', 'spacer_width_mm'):
             if key in posted:
                 item[key] = posted.get(key)
+        if 'tariff_percent' not in item or item.get('tariff_percent') in (None, ''):
+            alias = posted.get('surcharge_percent', posted.get('tariff_pct', posted.get('tariff')))
+            if alias not in (None, ''):
+                item['tariff_percent'] = alias
         for key in ('temperable', 'annealed', 'in_price', 'active'):
             if key in posted:
                 item[key] = _flag(posted.get(key))
