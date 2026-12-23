@@ -5959,9 +5959,9 @@ def _apply_saved_mappings(parsed, customer_id, tier, currency, extra_glass=None,
 
 def _note_import_clear_vitro(line):
     """Flag a spreadsheet or CSV line whose regular clear does not fit the sheet."""
-    from quoting import CLEAR_VITRO_REQUIRED, oversized_clear_lites
+    from quoting import CLEAR_VITRO_REQUIRED, clear_vitro_switch_needed
     spec = _import_spec(line)
-    line['clear_vitro_note'] = CLEAR_VITRO_REQUIRED if oversized_clear_lites(spec) else ''
+    line['clear_vitro_note'] = CLEAR_VITRO_REQUIRED if clear_vitro_switch_needed(spec) else ''
 
 
 def _import_tier(user, requested):
@@ -6948,8 +6948,8 @@ def _orgadata_preview(record, user, edits=None, locked=None):
                 priced = _reprice(spec, qty, tier, currency, load_tiers(), fx_rate, addon, minimum)
             else:
                 spec = _orgadata_spec(block, width, height) if width > 0 and height > 0 else None
-            from quoting import CLEAR_VITRO_REQUIRED, oversized_clear_lites
-            vitro = bool(spec and oversized_clear_lites(spec))
+            from quoting import CLEAR_VITRO_REQUIRED, clear_vitro_switch_needed
+            vitro = bool(spec and clear_vitro_switch_needed(spec))
             width_in = height_in = None
             if width > 0 and height > 0:
                 _wmm, _hmm, width_in, height_in = production.dimensions_mm_in(width, height, 'mm')

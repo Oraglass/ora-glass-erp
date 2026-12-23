@@ -134,7 +134,8 @@ def _now():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-CATALOG_REVISION = 'guardian-q-431039'
+CATALOG_REVISION = 'guardian-q-431039-drop-large'
+_RETIRED_CLEAR_LARGE = re.compile(r'(?i)^clear glass \d+mm large$')
 _GUARDIAN_SYNC_FIELDS = (
     'thickness', 'sheet_width', 'sheet_height', 'raw_price', 'tariff_percent',
     'waste_percent', 'base_price', 'temperable', 'annealed',
@@ -201,6 +202,18 @@ def _apply_guardian_revision(catalog):
                 current[key] = new
         if item.get('family') and current.get('family') != item.get('family'):
             current['family'] = item['family']
+        if item.get('aliases') and list(current.get('aliases') or []) != list(item.get('aliases') or []):
+            current['aliases'] = list(item.get('aliases') or [])
+    kept = []
+    for item in catalog['materials']:
+        if item.get('kind') == 'glass' and _RETIRED_CLEAR_LARGE.match(str(item.get('name') or '')):
+            changes.append({
+                'tab': 'glass', 'item': item['name'], 'field': 'removed',
+                'old': item['name'], 'new': '',
+            })
+            continue
+        kept.append(item)
+    catalog['materials'] = kept
     catalog['revision'] = CATALOG_REVISION
     if fresh.get('source'):
         catalog['source'] = fresh['source']
@@ -693,6 +706,13 @@ def _finalize_seed(materials):
                 item['annealed'] = True
                 item['temperable'] = False
             item['family'] = glass_family(item['name'])
+            large = re.match(r'(?i)^(clear glass (?:6|8|10|12)mm)$', item['name'])
+            if large:
+                alias = f'{large.group(1)} Large'
+                aliases = list(item.get('aliases') or [])
+                if alias not in aliases:
+                    aliases.append(alias)
+                item['aliases'] = aliases
         if item.get('kind') == 'spacer' and 'technoform' in item['name'].lower() and item.get('price_per_ft'):
             item['foot_factor'] = 1.5
             raw = spacer_raw_sqf(item['price_per_ft'], item['foot_factor'])

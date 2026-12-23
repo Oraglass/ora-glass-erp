@@ -18,14 +18,10 @@ FALLBACK_PRICING = [
     {'name': 'Clear Glass 3mm', 'sheet_size': '144"x102"', 'base_price': 0.809445, 'temperable': True, 'annealed': True},
     {'name': 'Clear Glass 4mm', 'sheet_size': '144"x102"', 'base_price': 0.943215, 'temperable': True, 'annealed': True},
     {'name': 'Clear Glass 5mm', 'sheet_size': '144"x102"', 'base_price': 1.216215, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 6mm', 'sheet_size': '204"x130"', 'base_price': 1.37865, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 6mm Large', 'sheet_size': '204"x130"', 'base_price': 1.37865, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 8mm', 'sheet_size': '204"x130"', 'base_price': 2.2932, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 8mm Large', 'sheet_size': '204"x130"', 'base_price': 2.2932, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 10mm', 'sheet_size': '204"x130"', 'base_price': 2.6607, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 10mm Large', 'sheet_size': '204"x130"', 'base_price': 2.6607, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 12mm', 'sheet_size': '204"x130"', 'base_price': 3.3222, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 12mm Large', 'sheet_size': '204"x130"', 'base_price': 3.3222, 'temperable': True, 'annealed': True},
+    {'name': 'Clear Glass 6mm', 'sheet_size': '204"x130"', 'base_price': 1.37865, 'temperable': True, 'annealed': True, 'aliases': ['Clear Glass 6mm Large']},
+    {'name': 'Clear Glass 8mm', 'sheet_size': '204"x130"', 'base_price': 2.2932, 'temperable': True, 'annealed': True, 'aliases': ['Clear Glass 8mm Large']},
+    {'name': 'Clear Glass 10mm', 'sheet_size': '204"x130"', 'base_price': 2.6607, 'temperable': True, 'annealed': True, 'aliases': ['Clear Glass 10mm Large']},
+    {'name': 'Clear Glass 12mm', 'sheet_size': '204"x130"', 'base_price': 3.3222, 'temperable': True, 'annealed': True, 'aliases': ['Clear Glass 12mm Large']},
     {'name': 'Ultra Clear 6mm', 'sheet_size': '144"x102"', 'base_price': 2.93475, 'temperable': True, 'annealed': True},
     {'name': 'Ultra Clear 8mm', 'sheet_size': '144"x102"', 'base_price': 4.0425, 'temperable': True, 'annealed': True},
     {'name': 'Ultra Clear 10mm', 'sheet_size': '144"x102"', 'base_price': 5.74476, 'temperable': True, 'annealed': True},
@@ -487,12 +483,28 @@ def glass_family(name):
     return re.sub(r'\s+', ' ', text).strip().lower()
 
 
+_RETIRED_CLEAR_LARGE = re.compile(r'(?i)^clear glass (\d+mm) large$')
+
+
+def retired_clear_large_name(name):
+    """Standard jumbo Clear Glass name for a retired Large row, or blank."""
+    match = _RETIRED_CLEAR_LARGE.match(str(name or '').strip())
+    if not match:
+        return ''
+    return f'Clear Glass {match.group(1)}'
+
+
 def _find_named(pricing, name):
     for row in pricing or []:
         if row.get('name') == name:
             return row
         if name and name in (row.get('aliases') or []):
             return row
+    standard = retired_clear_large_name(name)
+    if standard:
+        for row in pricing or []:
+            if row.get('name') == standard:
+                return row
     return None
 
 
@@ -643,6 +655,13 @@ def _pricing_rows():
     return pricing_catalog.calc_options().get('pricing') or []
 
 
+def clear_vitro_switch_needed(spec, pricing=None):
+    """True when an oversized regular clear lite still has a Large fallback row."""
+    rows = pricing if pricing is not None else _pricing_rows()
+    names = [row.get('name') for row in rows or [] if isinstance(row, dict)]
+    return any(clear_vitro_for(name, names) for name in oversized_clear_lites(spec, rows))
+
+
 def oversized_clear_lites(spec, pricing=None):
     """Regular clear lites that do not fit the sheet. Large and Jumbo clear do not."""
     if not isinstance(spec, dict):
@@ -669,7 +688,7 @@ def with_clear_vitro_remark(remarks, spec, pricing=None):
     if uses_clear_vitro(spec):
         if not re.search(r'(?i)(?<!\w)clear vitro(?!\w)', text):
             text = f'{text} {CLEAR_VITRO_REMARK}'.strip() if text else CLEAR_VITRO_REMARK
-    if oversized_clear_lites(spec, pricing) and CLEAR_VITRO_REQUIRED.casefold() not in text.casefold():
+    if clear_vitro_switch_needed(spec, pricing) and CLEAR_VITRO_REQUIRED.casefold() not in text.casefold():
         text = f'{text} {CLEAR_VITRO_REQUIRED}'.strip() if text else CLEAR_VITRO_REQUIRED
     return text
 

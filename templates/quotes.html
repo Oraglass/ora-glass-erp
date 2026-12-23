@@ -427,7 +427,7 @@ function regularClearOvers(spec) {
   const unit = spec && spec.unit === 'mm' ? 'mm' : 'in';
   return ['glass1', 'glass2', 'glass3'].filter(key => {
     const option = optionForGlass(spec[key]);
-    return option && option.dataset.regularClear === 'yes' && !sheetFits(option, width, height, unit);
+    return option && option.dataset.regularClear === 'yes' && option.dataset.vitro && !sheetFits(option, width, height, unit);
   });
 }
 function showClearVitroPrompt(targets) {
@@ -480,7 +480,7 @@ function checkSheetSize() {
     const el = document.getElementById(id);
     const sel = el.options[el.selectedIndex];
     if (!sel || !sel.value || sel.value === 'n/a' || sheetFits(sel, w, h, unit)) return;
-    if (sel.dataset.regularClear === 'yes') {
+    if (sel.dataset.regularClear === 'yes' && sel.dataset.vitro) {
       targets.push({id: id, next: sel.dataset.vitro || ''});
       return;
     }

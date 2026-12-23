@@ -19,10 +19,6 @@ CLEAR_ROWS = {
     'Clear Glass 8mm': {'raw': 1.560, 'surcharge': 5.0, 'waste': 40.0, 'width': 204.0, 'height': 130.0, 'base': 2.2932},
     'Clear Glass 10mm': {'raw': 1.810, 'surcharge': 5.0, 'waste': 40.0, 'width': 204.0, 'height': 130.0, 'base': 2.6607},
     'Clear Glass 12mm': {'raw': 2.260, 'surcharge': 5.0, 'waste': 40.0, 'width': 204.0, 'height': 130.0, 'base': 3.3222},
-    'Clear Glass 6mm Large': {'raw': 1.010, 'surcharge': 5.0, 'waste': 30.0, 'width': 204.0, 'height': 130.0, 'base': 1.37865},
-    'Clear Glass 8mm Large': {'raw': 1.560, 'surcharge': 5.0, 'waste': 40.0, 'width': 204.0, 'height': 130.0, 'base': 2.2932},
-    'Clear Glass 10mm Large': {'raw': 1.810, 'surcharge': 5.0, 'waste': 40.0, 'width': 204.0, 'height': 130.0, 'base': 2.6607},
-    'Clear Glass 12mm Large': {'raw': 2.260, 'surcharge': 5.0, 'waste': 40.0, 'width': 204.0, 'height': 130.0, 'base': 3.3222},
 }
 
 ULTRA_ROWS = {
@@ -119,6 +115,9 @@ def test_workbook_and_catalog_have_guardian_clear_ultra_and_lowe(data_dir):
         assert stored['in_price'] is True
         assert stored['temperable'] is True
         assert stored['annealed'] is True
+    catalog_names = {item['name'] for item in catalog['materials']}
+    assert not any(name.endswith(' Large') and name.startswith('Clear Glass') for name in catalog_names)
+    assert not any(str(name).endswith(' Large') for name in sheet_rows)
     for name, expected in ULTRA_ROWS.items():
         stored = _catalog_row(catalog, name)
         assert stored['raw_price'] == expected['raw']
@@ -221,6 +220,22 @@ def test_existing_production_catalog_picks_up_guardian_rows_and_keeps_saved_quot
                 'in_price': True,
             },
             {
+                'id': 'clear-glass-6mm-large-4',
+                'name': 'Clear Glass 6mm Large',
+                'kind': 'glass',
+                'thickness': '6mm',
+                'sheet_width': 204,
+                'sheet_height': 130,
+                'raw_price': 1.75,
+                'tariff_percent': 5,
+                'waste_percent': 30,
+                'base_price': 2.38875,
+                'temperable': True,
+                'annealed': True,
+                'active': True,
+                'in_price': True,
+            },
+            {
                 'id': 'loe-180-4mm-3',
                 'name': 'LoE 180 4mm',
                 'kind': 'glass',
@@ -254,6 +269,8 @@ def test_existing_production_catalog_picks_up_guardian_rows_and_keeps_saved_quot
     assert _catalog_row(synced, 'Clear Glass 3mm')['raw_price'] == 0.593
     assert _catalog_row(synced, 'Ultra Clear 12mm')['raw_price'] == 5.264
     assert _catalog_row(synced, 'ClimaGuard 62 HT Clear 5mm')['raw_price'] == 2.220
+    assert not any(item['name'] == 'Clear Glass 6mm Large' for item in synced['materials'])
+    assert 'Clear Glass 6mm Large' in (_catalog_row(synced, 'Clear Glass 6mm').get('aliases') or [])
     bronze = _catalog_row(synced, 'Bronze 4mm')
     assert bronze['raw_price'] == 1.63
     assert bronze['base_price'] == 2.22495
