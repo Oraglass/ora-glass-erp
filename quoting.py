@@ -15,15 +15,17 @@ TEMPER_PRICES = {'4mm': 0.50, '5mm': 0.60, '6mm': 0.65, '8mm': 0.95, '10mm': 1.0
 
 # Used only when pricing_base.xlsx cannot be read. Numbers mirror the historical fallback.
 FALLBACK_PRICING = [
-    {'name': 'Clear Glass 4mm', 'sheet_size': '130"x84"', 'base_price': 1.12, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 5mm', 'sheet_size': '144"x84"', 'base_price': 1.44, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 6mm', 'sheet_size': '144"x84"', 'base_price': 1.67, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 6mm Jumbo', 'sheet_size': '144"x100"', 'base_price': 2.39, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 8mm', 'sheet_size': '144"x84"', 'base_price': 2.38, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 8mm Jumbo', 'sheet_size': '144"x100"', 'base_price': 3.70, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 10mm', 'sheet_size': '144"x84"', 'base_price': 3.01, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 10mm Jumbo', 'sheet_size': '144"x100"', 'base_price': 4.40, 'temperable': True, 'annealed': True},
-    {'name': 'Clear Glass 12mm', 'sheet_size': '144"x84"', 'base_price': 3.44, 'temperable': True, 'annealed': True},
+    {'name': 'Clear Glass 3mm', 'sheet_size': '144"x102"', 'base_price': 0.809445, 'temperable': True, 'annealed': True},
+    {'name': 'Clear Glass 4mm', 'sheet_size': '144"x102"', 'base_price': 0.943215, 'temperable': True, 'annealed': True},
+    {'name': 'Clear Glass 5mm', 'sheet_size': '144"x102"', 'base_price': 1.216215, 'temperable': True, 'annealed': True},
+    {'name': 'Clear Glass 6mm', 'sheet_size': '204"x130"', 'base_price': 1.37865, 'temperable': True, 'annealed': True, 'aliases': ['Clear Glass 6mm Large']},
+    {'name': 'Clear Glass 8mm', 'sheet_size': '204"x130"', 'base_price': 2.2932, 'temperable': True, 'annealed': True, 'aliases': ['Clear Glass 8mm Large']},
+    {'name': 'Clear Glass 10mm', 'sheet_size': '204"x130"', 'base_price': 2.6607, 'temperable': True, 'annealed': True, 'aliases': ['Clear Glass 10mm Large']},
+    {'name': 'Clear Glass 12mm', 'sheet_size': '204"x130"', 'base_price': 3.3222, 'temperable': True, 'annealed': True, 'aliases': ['Clear Glass 12mm Large']},
+    {'name': 'Ultra Clear 6mm', 'sheet_size': '144"x102"', 'base_price': 2.93475, 'temperable': True, 'annealed': True},
+    {'name': 'Ultra Clear 8mm', 'sheet_size': '144"x102"', 'base_price': 4.0425, 'temperable': True, 'annealed': True},
+    {'name': 'Ultra Clear 10mm', 'sheet_size': '144"x102"', 'base_price': 5.74476, 'temperable': True, 'annealed': True},
+    {'name': 'Ultra Clear 12mm', 'sheet_size': '144"x102"', 'base_price': 7.73808, 'temperable': True, 'annealed': True},
     {'name': 'Bronze 4mm', 'sheet_size': '130"x84"', 'base_price': 2.22, 'temperable': True, 'annealed': True},
     {'name': 'Bronze 6mm', 'sheet_size': '130"x84"', 'base_price': 3.49, 'temperable': True, 'annealed': True},
     {'name': 'Sandblast 4mm', 'sheet_size': '130"x84"', 'base_price': 1.84, 'temperable': True, 'annealed': True},
@@ -382,10 +384,11 @@ def default_temper(name):
         return 'n/a'
     is_q = 'q-' in text
     is_vt = ' vt' in text
-    can_temper = is_q or is_vt or any(
+    is_ht = bool(re.search(r'\bht\b', text))
+    can_temper = is_q or is_vt or is_ht or any(
         token in text for token in ('clear', 'solarcoat', 'bronze', 'ezp', 'sandblast')
     )
-    can_anneal = not is_q and not is_vt and 'i89' not in text
+    can_anneal = not is_q and not is_vt and not is_ht and 'i89' not in text
     if can_temper and not can_anneal:
         return 'yes'
     return 'n/a'
@@ -394,7 +397,7 @@ def default_temper(name):
 def temper_partner(item, rows, want_temper):
     """The other product in this family that can be used the requested way.
 
-    Same thickness and, when several sheets share a family, the same tariff.
+    Same thickness and, when several sheets share a family, the same surcharge.
     A dedicated annealed-only or temperable-only row wins over one that can do both.
     Empty when this product is already allowed, or when no counterpart exists.
     """
@@ -468,11 +471,27 @@ def glass_family(name):
     text = str(name or '')
     text = re.sub(r'\s+\d{3,5}x\d{3,5}.*$', '', text)
     text = re.sub(r'\s+tariff\s+[\d.]+%.*$', '', text, flags=re.IGNORECASE)
+    text = re.sub(r'\s+surcharge\s+[\d.]+%.*$', '', text, flags=re.IGNORECASE)
     text = re.sub(r'\s+II\s+EZP', ' ', text, flags=re.IGNORECASE)
     text = re.sub(r'II\s+EZP', ' ', text, flags=re.IGNORECASE)
     text = re.sub(r'\s+VT\b', ' ', text, flags=re.IGNORECASE)
     text = re.sub(r'\bQ-', '', text)
+    if 'climaguard' in text.lower():
+        text = re.sub(r'\s+HT\b', ' ', text, flags=re.IGNORECASE)
+        text = re.sub(r'\b53/23\b', '53', text)
+        text = re.sub(r'\b62/27\b', '62', text)
     return re.sub(r'\s+', ' ', text).strip().lower()
+
+
+_RETIRED_CLEAR_LARGE = re.compile(r'(?i)^clear glass (\d+mm) large$')
+
+
+def retired_clear_large_name(name):
+    """Standard jumbo Clear Glass name for a retired Large row, or blank."""
+    match = _RETIRED_CLEAR_LARGE.match(str(name or '').strip())
+    if not match:
+        return ''
+    return f'Clear Glass {match.group(1)}'
 
 
 def _find_named(pricing, name):
@@ -481,6 +500,11 @@ def _find_named(pricing, name):
             return row
         if name and name in (row.get('aliases') or []):
             return row
+    standard = retired_clear_large_name(name)
+    if standard:
+        for row in pricing or []:
+            if row.get('name') == standard:
+                return row
     return None
 
 
@@ -631,6 +655,13 @@ def _pricing_rows():
     return pricing_catalog.calc_options().get('pricing') or []
 
 
+def clear_vitro_switch_needed(spec, pricing=None):
+    """True when an oversized regular clear lite still has a Large fallback row."""
+    rows = pricing if pricing is not None else _pricing_rows()
+    names = [row.get('name') for row in rows or [] if isinstance(row, dict)]
+    return any(clear_vitro_for(name, names) for name in oversized_clear_lites(spec, rows))
+
+
 def oversized_clear_lites(spec, pricing=None):
     """Regular clear lites that do not fit the sheet. Large and Jumbo clear do not."""
     if not isinstance(spec, dict):
@@ -657,7 +688,7 @@ def with_clear_vitro_remark(remarks, spec, pricing=None):
     if uses_clear_vitro(spec):
         if not re.search(r'(?i)(?<!\w)clear vitro(?!\w)', text):
             text = f'{text} {CLEAR_VITRO_REMARK}'.strip() if text else CLEAR_VITRO_REMARK
-    if oversized_clear_lites(spec, pricing) and CLEAR_VITRO_REQUIRED.casefold() not in text.casefold():
+    if clear_vitro_switch_needed(spec, pricing) and CLEAR_VITRO_REQUIRED.casefold() not in text.casefold():
         text = f'{text} {CLEAR_VITRO_REQUIRED}'.strip() if text else CLEAR_VITRO_REQUIRED
     return text
 
@@ -718,6 +749,23 @@ def classify(pricing):
     return glass, spacers, sealants
 
 
+def _workbook_base(row):
+    """Workbook base, or raw × (1 + surcharge %) × (1 + waste %) when the cached formula is empty."""
+    try:
+        cached = float(row[8]) if row[8] not in (None, '') else 0.0
+    except (TypeError, ValueError):
+        cached = 0.0
+    if cached:
+        return cached
+    try:
+        raw = float(row[4])
+        surcharge = float(row[5] or 0)
+        waste = float(row[7] or 0)
+    except (TypeError, ValueError, IndexError):
+        return 0.0
+    return raw * (1 + surcharge / 100.0) * (1 + waste / 100.0)
+
+
 def load_pricing_workbook(path):
     import openpyxl
 
@@ -738,17 +786,20 @@ def load_pricing_workbook(path):
         pricing.append(item)
 
     for row in sheet.iter_rows(min_row=2, values_only=True):
-        if not row or not row[0] or not row[8]:
+        if not row or not row[0]:
             continue
         name = str(row[0]).strip()
         lowered = name.lower()
         # Tempering and desiccant are add-ons, not lites. Temper prices stay in TEMPER_PRICES.
         if lowered.startswith('tempering') or 'desic' in lowered:
             continue
+        base = _workbook_base(row)
+        if not base:
+            continue
         item = {
             'thickness': str(row[1]) if row[1] else '',
             'sheet_size': f'{row[2]}"x{row[3]}"' if row[2] and row[3] else '',
-            'base_price': float(row[8]) if row[8] else 0,
+            'base_price': base,
             'temperable': True,
             'annealed': True,
         }

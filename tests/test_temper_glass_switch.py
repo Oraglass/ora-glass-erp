@@ -8,6 +8,14 @@ from tests.conftest import login, write_user
 
 
 EXPECTED_PAIRS = [
+    ('ClimaGuard 53/23 Clear 4mm', 'ClimaGuard 53 HT Clear 4mm'),
+    ('ClimaGuard 53/23 Clear 5mm', 'ClimaGuard 53 HT Clear 5mm'),
+    ('ClimaGuard 55 Clear 4mm', 'ClimaGuard 55 HT Clear 4mm'),
+    ('ClimaGuard 55 Clear 5mm', 'ClimaGuard 55 HT Clear 5mm'),
+    ('ClimaGuard 62/27 Clear 4mm', 'ClimaGuard 62 HT Clear 4mm'),
+    ('ClimaGuard 62/27 Clear 5mm', 'ClimaGuard 62 HT Clear 5mm'),
+    ('ClimaGuard 70 Clear 4mm', 'ClimaGuard 70 HT Clear 4mm'),
+    ('ClimaGuard 70 Clear 5mm', 'ClimaGuard 70 HT Clear 5mm'),
     ('LoE 180 4mm', 'LoE Q-180 4mm'),
     ('LoE 180 5mm', 'LoE Q-180 5mm'),
     ('LoE 180 6mm', 'LoE Q-180 6mm'),
@@ -52,6 +60,12 @@ def test_every_priced_annealed_and_temperable_pair():
     assert plain['tempered'] == 'Planitherm  II EZP 6mm'
     coated = switches['LoE i89 4mm']
     assert coated['annealed'] == coated['tempered'] == 'LoE i89 4mm'
+    annealed = switches['ClimaGuard 55 Clear 4mm']
+    assert annealed['annealed'] == 'ClimaGuard 55 Clear 4mm'
+    assert annealed['tempered'] == 'ClimaGuard 55 HT Clear 4mm'
+    tempered = switches['ClimaGuard 55 HT Clear 4mm']
+    assert tempered['tempered'] == 'ClimaGuard 55 HT Clear 4mm'
+    assert tempered['annealed'] == 'ClimaGuard 55 Clear 4mm'
 
 
 def test_quote_page_can_switch_a_paired_glass(client):

@@ -638,7 +638,8 @@ def test_compact_triple_keeps_plain_solarban_annealed_and_notes_clear_vitro(clie
     assert [lite['temper'] for lite in shown['lites']] == ['n/a', 'n/a', 'n/a']
     assert shown['tempered'] is False
     assert sum(line['qty'] for line in shown['lines']) == 2
-    assert any(line.get('clear_vitro_note') == CLEAR_VITRO_REQUIRED for line in shown['lines'])
+    # 4000 x 2500 mm fits the Guardian jumbo 204 x 130 sheet used for Clear Glass 6mm.
+    assert all(not line.get('clear_vitro_note') for line in shown['lines'])
     page = client.get('/quotes').get_data(as_text=True)
     assert 'data-clear-vitro' in page
     assert CLEAR_VITRO_REQUIRED in page
@@ -675,9 +676,9 @@ def test_compact_triple_keeps_plain_solarban_annealed_and_notes_clear_vitro(clie
     })
     assert created.status_code == 200, created.get_json()
     stored = next(row for row in load_quotes() if row['id'] == created.get_json()['id'])
-    assert CLEAR_VITRO_REQUIRED in stored['items'][0]['remarks']
+    assert CLEAR_VITRO_REQUIRED not in (stored['items'][0].get('remarks') or '')
     import documents
-    assert CLEAR_VITRO_REQUIRED in documents.line_description(stored['items'][0])
+    assert CLEAR_VITRO_REQUIRED not in documents.line_description(stored['items'][0])
 
 
 GENERATED_IGU = (

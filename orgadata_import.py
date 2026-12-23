@@ -35,7 +35,7 @@ _ROW_RE = re.compile(
 _SUM_RE = re.compile(r'^Sum:\s*(?P<qty>\d+)\b', re.IGNORECASE)
 _SUM_QTY_RE = re.compile(r'Sum Quantity:\s*(?P<qty>\d+)\s*Pcs', re.IGNORECASE)
 _PANE_RE = re.compile(r'(\d+(?:\.\d+)?)\s*mm', re.IGNORECASE)
-_MM_VALUE_RE = re.compile(r'(\d+)\s*mm', re.IGNORECASE)
+_MM_VALUE_RE = re.compile(r'(\d+(?:\.\d+)?)\s*mm', re.IGNORECASE)
 _CLEAR = {
     'planibel g', 'planibel clear', 'clear', 'clear glass', 'float', 'float glass',
 }
@@ -651,7 +651,10 @@ def parse_text(text):
 
 def _thickness_of(name):
     match = _MM_VALUE_RE.search(str(name or ''))
-    return int(match.group(1)) if match else None
+    if not match:
+        return None
+    value = float(match.group(1))
+    return int(value) if value == int(value) else value
 
 
 def _phrase(name):

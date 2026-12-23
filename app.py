@@ -3796,7 +3796,7 @@ def pricing_admin():
             _save_markups(user)
             return redirect(url_for('pricing_admin', tab='markups'))
         if action == 'glass':
-            rows = _material_posts(('id', 'name', 'thickness', 'sheet_width', 'sheet_height', 'raw_price', 'tariff_percent', 'waste_percent', 'temperable', 'annealed', 'in_price', 'active'), 'glass')
+            rows = _material_posts(('id', 'name', 'thickness', 'sheet_width', 'sheet_height', 'raw_price', 'tariff_percent', 'surcharge_percent', 'tariff_pct', 'tariff', 'waste_percent', 'temperable', 'annealed', 'in_price', 'active'), 'glass')
             new_name = clean_text(request.form.get('new_name'), 120)
             if new_name:
                 rows.append({
@@ -3806,7 +3806,7 @@ def pricing_admin():
                     'sheet_width': request.form.get('new_sheet_width'),
                     'sheet_height': request.form.get('new_sheet_height'),
                     'raw_price': request.form.get('new_raw_price'),
-                    'tariff_percent': request.form.get('new_tariff_percent'),
+                    'tariff_percent': request.form.get('new_tariff_percent') or request.form.get('new_surcharge_percent'),
                     'waste_percent': request.form.get('new_waste_percent'),
                     'temperable': _flag(request.form.get('new_temperable')),
                     'annealed': _flag(request.form.get('new_annealed')),
@@ -3821,7 +3821,7 @@ def pricing_admin():
             flash('Tempering add-ons saved. Saved quotes and orders keep their prices.', 'success')
             return redirect(url_for('pricing_admin', tab='temper'))
         if action == 'components':
-            rows = _material_posts(('id', 'name', 'price_per_ft', 'foot_factor', 'price_per_set', 'spacer_width_mm', 'raw_price', 'tariff_percent', 'waste_percent', 'in_price', 'active'), None)
+            rows = _material_posts(('id', 'name', 'price_per_ft', 'foot_factor', 'price_per_set', 'spacer_width_mm', 'raw_price', 'tariff_percent', 'surcharge_percent', 'tariff_pct', 'tariff', 'waste_percent', 'in_price', 'active'), None)
             new_name = clean_text(request.form.get('new_name'), 120)
             if new_name:
                 kind = clean_text(request.form.get('new_kind'), 20)
@@ -3834,7 +3834,7 @@ def pricing_admin():
                     'price_per_set': request.form.get('new_price_per_set'),
                     'spacer_width_mm': request.form.get('new_spacer_width_mm'),
                     'raw_price': request.form.get('new_raw_price'),
-                    'tariff_percent': request.form.get('new_tariff_percent'),
+                    'tariff_percent': request.form.get('new_tariff_percent') or request.form.get('new_surcharge_percent'),
                     'waste_percent': request.form.get('new_waste_percent'),
                     'in_price': _flag(request.form.get('new_in_price')),
                     'active': True,
@@ -3873,6 +3873,10 @@ def _material_posts(fields, kind):
         for key in ('sheet_width', 'sheet_height', 'raw_price', 'tariff_percent', 'waste_percent', 'price_per_ft', 'foot_factor', 'price_per_set', 'spacer_width_mm'):
             if key in posted:
                 item[key] = posted.get(key)
+        if 'tariff_percent' not in item or item.get('tariff_percent') in (None, ''):
+            alias = posted.get('surcharge_percent', posted.get('tariff_pct', posted.get('tariff')))
+            if alias not in (None, ''):
+                item['tariff_percent'] = alias
         for key in ('temperable', 'annealed', 'in_price', 'active'):
             if key in posted:
                 item[key] = _flag(posted.get(key))
@@ -5955,9 +5959,9 @@ def _apply_saved_mappings(parsed, customer_id, tier, currency, extra_glass=None,
 
 def _note_import_clear_vitro(line):
     """Flag a spreadsheet or CSV line whose regular clear does not fit the sheet."""
-    from quoting import CLEAR_VITRO_REQUIRED, oversized_clear_lites
+    from quoting import CLEAR_VITRO_REQUIRED, clear_vitro_switch_needed
     spec = _import_spec(line)
-    line['clear_vitro_note'] = CLEAR_VITRO_REQUIRED if oversized_clear_lites(spec) else ''
+    line['clear_vitro_note'] = CLEAR_VITRO_REQUIRED if clear_vitro_switch_needed(spec) else ''
 
 
 def _import_tier(user, requested):
@@ -6944,8 +6948,8 @@ def _orgadata_preview(record, user, edits=None, locked=None):
                 priced = _reprice(spec, qty, tier, currency, load_tiers(), fx_rate, addon, minimum)
             else:
                 spec = _orgadata_spec(block, width, height) if width > 0 and height > 0 else None
-            from quoting import CLEAR_VITRO_REQUIRED, oversized_clear_lites
-            vitro = bool(spec and oversized_clear_lites(spec))
+            from quoting import CLEAR_VITRO_REQUIRED, clear_vitro_switch_needed
+            vitro = bool(spec and clear_vitro_switch_needed(spec))
             width_in = height_in = None
             if width > 0 and height > 0:
                 _wmm, _hmm, width_in, height_in = production.dimensions_mm_in(width, height, 'mm')

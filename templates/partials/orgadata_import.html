@@ -68,14 +68,14 @@
   function cleanGlass(name, temper) {
     if (!name || name === 'n/a') return '';
     let text = name.replace(' Jumbo', '').replace(' Large', '').replace(' / sqf', '');
-    const found = text.match(/(\d+)mm/);
+    const found = text.match(/(\d+(?:\.\d+)?)mm/);
     if (!found) return '';
-    text = text.replace(/\d+mm/, '').trim();
+    text = text.replace(/\d+(?:\.\d+)?mm/, '').trim();
     return found[1] + 'mm' + text + (temper === 'yes' ? ' Tempered' : '');
   }
   function cleanSpacer(name, sealant) {
     if (!name || name === 'n/a') return '';
-    const found = name.match(/(\d+)mm/);
+    const found = name.match(/(\d+(?:\.\d+)?)mm/);
     if (!found) return '';
     const type = name.toLowerCase().indexOf('techno') >= 0 ? 'Technoform' : 'SuperSpacer';
     const seal = sealant && sealant.toLowerCase().indexOf('silicone') >= 0 ? 'Silicone' : 'Polysulfide';

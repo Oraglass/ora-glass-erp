@@ -116,7 +116,7 @@ GAPS = (
     'Desicant YES is $0.10 per sq ft in the workbook. The sell formula does not add it. It is on Spacers and sealants with In price set to no.',
     'Butyl / primary sealant and corner keys are not in the workbook. Placeholder rows start at $0 and In price no.',
     'The spacer sheet cell B51 is not stored in this copy of the file (the cached Technoform columns are 0). The formula is D = C × B51, and B51 is the labour add-on at 150% (1.5). Technoform $ per sq ft is seeded from that formula and is in the price.',
-    'SKN176 and SKN176II EZP each have two workbook rows with the same short name and different tariff. Both stay in the price under a name that includes the sheet size and tariff. SKN176 is annealed only. SKN176II EZP is the temperable twin. The same twin rule applies to LoE / LoE Q, Solarban60 / Solarban60 VT, and Planitherm / Planitherm II EZP.',
+    'SKN176 and SKN176II EZP each have two workbook rows with the same short name and different surcharge. Both stay in the price under a name that includes the sheet size and tariff. SKN176 is annealed only. SKN176II EZP is the temperable twin. The same twin rule applies to LoE / LoE Q, Solarban60 / Solarban60 VT, Planitherm / Planitherm II EZP, and ClimaGuard annealed / ClimaGuard HT.',
     'Quote sheet markups (glass 30/40/60 and spacer 20/40/60) are that sample quote, not a second price list. Live markups are the Tier markups tab. Tier 4 at 75% and Tier 5 as a multiple of Tier 2 are ERP rules.',
     'Quote cell B1 (USD/CAD 1.40) is not a pricing constant. CAD uses the ERP exchange rate on the Currency tab.',
     'The MAC_IGU tab is the production ID list, not a price input.',
@@ -134,8 +134,16 @@ def _now():
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+CATALOG_REVISION = 'guardian-q-431039-drop-large'
+_RETIRED_CLEAR_LARGE = re.compile(r'(?i)^clear glass \d+mm large$')
+_GUARDIAN_SYNC_FIELDS = (
+    'thickness', 'sheet_width', 'sheet_height', 'raw_price', 'tariff_percent',
+    'waste_percent', 'base_price', 'temperable', 'annealed',
+)
+
+
 def _blank():
-    return {'materials': [], 'temper': [], 'formula': [], 'history': [], 'source': ''}
+    return {'materials': [], 'temper': [], 'formula': [], 'history': [], 'source': '', 'revision': ''}
 
 
 def load_catalog():
@@ -145,7 +153,74 @@ def load_catalog():
         seeded = seed_catalog()
         _write(seeded)
         return seeded
-    return _normalize(raw)
+    catalog = _normalize(raw)
+    return _apply_guardian_revision(catalog)
+
+
+def _guardian_sync_name(name):
+    text = str(name or '').strip()
+    lowered = text.lower()
+    return (
+        lowered.startswith('clear glass ')
+        or lowered.startswith('ultra clear ')
+        or lowered.startswith('climaguard ')
+    )
+
+
+def _apply_guardian_revision(catalog):
+    """Copy Guardian Q-431039 glass rows onto a catalog already saved on the data disk.
+
+    Live pricing reads pricing_catalog.json after the first seed. Updating the
+    workbook alone would leave production on the old Clear Glass prices and
+    without Ultra Clear or ClimaGuard. Saved quotes and orders are not rewritten.
+    """
+    if str(catalog.get('revision') or '') == CATALOG_REVISION:
+        return catalog
+    fresh = seed_catalog()
+    by_name = {item['name']: item for item in catalog['materials']}
+    changes = []
+    for item in fresh['materials']:
+        if item.get('kind') != 'glass' or not _guardian_sync_name(item['name']):
+            continue
+        current = by_name.get(item['name'])
+        if current is None:
+            catalog['materials'].append(dict(item))
+            by_name[item['name']] = catalog['materials'][-1]
+            changes.append({
+                'tab': 'glass', 'item': item['name'], 'field': 'added',
+                'old': '', 'new': item['name'],
+            })
+            continue
+        for key in _GUARDIAN_SYNC_FIELDS:
+            old = current.get(key)
+            new = item.get(key)
+            if _changed(old, new):
+                changes.append({
+                    'tab': 'glass', 'item': current['name'], 'field': key,
+                    'old': old, 'new': new,
+                })
+                current[key] = new
+        if item.get('family') and current.get('family') != item.get('family'):
+            current['family'] = item['family']
+        if item.get('aliases') and list(current.get('aliases') or []) != list(item.get('aliases') or []):
+            current['aliases'] = list(item.get('aliases') or [])
+    kept = []
+    for item in catalog['materials']:
+        if item.get('kind') == 'glass' and _RETIRED_CLEAR_LARGE.match(str(item.get('name') or '')):
+            changes.append({
+                'tab': 'glass', 'item': item['name'], 'field': 'removed',
+                'old': item['name'], 'new': '',
+            })
+            continue
+        kept.append(item)
+    catalog['materials'] = kept
+    catalog['revision'] = CATALOG_REVISION
+    if fresh.get('source'):
+        catalog['source'] = fresh['source']
+    if changes:
+        return save_catalog(catalog, 'system', changes)
+    _write(catalog)
+    return catalog
 
 
 def _write(catalog):
@@ -191,6 +266,16 @@ def _num_text(value):
     return f'{number:.10f}'.rstrip('0').rstrip('.')
 
 
+def _surcharge_percent(row):
+    """Stored catalogs keep tariff_percent. Accept the older aliases as well."""
+    if not isinstance(row, dict):
+        return 0.0
+    for key in ('tariff_percent', 'surcharge_percent', 'tariff_pct', 'tariff'):
+        if row.get(key) not in (None, ''):
+            return _num(row.get(key))
+    return 0.0
+
+
 def _num(value, fallback=0.0):
     try:
         return float(value)
@@ -205,6 +290,7 @@ def _yes(value):
 def _normalize(raw):
     catalog = _blank()
     catalog['source'] = str(raw.get('source') or '')
+    catalog['revision'] = str(raw.get('revision') or '')
     materials = []
     for row in raw.get('materials') or []:
         if not isinstance(row, dict) or not row.get('id') or not row.get('name'):
@@ -217,7 +303,7 @@ def _normalize(raw):
             'sheet_width': _num(row.get('sheet_width')),
             'sheet_height': _num(row.get('sheet_height')),
             'raw_price': _num(row.get('raw_price')),
-            'tariff_percent': _num(row.get('tariff_percent')),
+            'tariff_percent': _surcharge_percent(row),
             'waste_percent': _num(row.get('waste_percent')),
             'base_price': _num(row.get('base_price')),
             'price_per_ft': _num(row.get('price_per_ft')),
@@ -436,6 +522,7 @@ def seed_catalog():
     materials.extend(_placeholder_components(materials))
     catalog = _normalize({
         'source': source or 'built-in fallback',
+        'revision': CATALOG_REVISION,
         'materials': materials,
         'temper': [{'thickness': key, 'addon': value} for key, value in TEMPER_PRICES.items()],
         'formula': [{'key': item['key'], 'value': item['value']} for item in FORMULA_DEFAULTS],
@@ -532,7 +619,7 @@ def _materials_from_workbook(path, priced):
                 'raw_price': _num(row[4]),
                 'tariff_percent': _num(row[5]),
                 'waste_percent': _num(row[7]),
-                'base_price': _num(row[8]) if row[8] not in (None, '') else _num(row[4]),
+                'base_price': _num(row[8]) if row[8] not in (None, '') else _apply_tariff_waste(_num(row[4]), _num(row[5]), _num(row[7])),
                 'active': True,
                 'in_price': False,
                 'note': 'Workbook component. The sell formula does not add it while In price is no.',
@@ -553,7 +640,11 @@ def _materials_from_workbook(path, priced):
                 used_priced.add(split_name)
                 base = priced[split_name]
             else:
-                base = _num(row[8]) if row[8] not in (None, '') else 0
+                base = _num(row[8]) if row[8] not in (None, '') else _apply_tariff_waste(
+                    _num(row[4]) if not isinstance(row[4], str) else 0,
+                    _num(row[5]),
+                    _num(row[7]),
+                )
             item = {
                 'id': _slug(split_name, index),
                 'name': split_name,
@@ -615,6 +706,13 @@ def _finalize_seed(materials):
                 item['annealed'] = True
                 item['temperable'] = False
             item['family'] = glass_family(item['name'])
+            large = re.match(r'(?i)^(clear glass (?:6|8|10|12)mm)$', item['name'])
+            if large:
+                alias = f'{large.group(1)} Large'
+                aliases = list(item.get('aliases') or [])
+                if alias not in aliases:
+                    aliases.append(alias)
+                item['aliases'] = aliases
         if item.get('kind') == 'spacer' and 'technoform' in item['name'].lower() and item.get('price_per_ft'):
             item['foot_factor'] = 1.5
             raw = spacer_raw_sqf(item['price_per_ft'], item['foot_factor'])
