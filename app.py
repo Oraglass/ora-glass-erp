@@ -2488,6 +2488,7 @@ def financial_import_open_invoices():
     issuer = clean_text(data.get('issuer'), 8).lower()
     if not customer_id:
         return json_error('Choose a customer.', 400)
+    reconcile_duplicate_customers()
     try:
         result = quickbooks.import_open_invoices_for_customer(customer_id, issuer=issuer)
     except quickbooks.QuickBooksError as exc:
@@ -8108,7 +8109,9 @@ def _canonical_customer_id(ids, customers, invoices, payments):
             1 if customer.get('books_entity') == 'ca' else 0,
             1 if customer_id == 'ora-glass-canada' else 0,
             0 if re.search(r'-\d+$', customer_id) else 1,
+            0 if customer.get('qbo_origin') else 1,
             _customer_activity(customer_id, invoices, payments),
+            -len(str(customer_id)),
             customer_id,
         )
     return max(ids, key=score)
@@ -8137,7 +8140,7 @@ def reconcile_duplicate_customers():
         if customer_accounts.is_canada_books_customer(customer_id, customer):
             key = 'canada-books'
         else:
-            name_key = customer_accounts.company_name_key(customer.get('name'))
+            name_key = customer_accounts.company_identity_key(customer.get('name'))
             if not name_key:
                 continue
             key = 'name:' + name_key
@@ -16671,6 +16674,7 @@ def financial_overview():
         customer_id = clean_text(request.args.get('customer_id'), 80)
         if not customer_id:
             return json_error('Choose a customer.', 400)
+    reconcile_duplicate_customers()
     customer = load_customers().get(customer_id or '')
     if not customer:
         return json_error('Unknown customer.', 404)

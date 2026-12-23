@@ -199,11 +199,25 @@ def entity_for_order(customer, order):
     return home_entity(customer)
 
 
+_LEGAL_SUFFIXES = {
+    'inc', 'incorporated', 'ltd', 'limited', 'llc', 'llp', 'corp',
+    'corporation', 'co', 'company', 'plc', 'gmbh', 'pty', 'pte',
+}
+
+
 def company_name_key(name):
     """Compare company names without punctuation, case, or extra spaces."""
     text = str(name or '').casefold()
     cleaned = ''.join(ch if ch.isalnum() else ' ' for ch in text)
     return ' '.join(cleaned.split())
+
+
+def company_identity_key(name):
+    """Same company even when one record adds Ltd, Inc, or a comma."""
+    parts = company_name_key(name).split()
+    while len(parts) > 1 and parts[-1] in _LEGAL_SUFFIXES:
+        parts.pop()
+    return ' '.join(parts)
 
 
 CANADA_BOOKS_KEYS = {

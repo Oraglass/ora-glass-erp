@@ -891,12 +891,16 @@ def _entity_path(name):
 
 
 def _normalize_name(value):
-    return ' '.join(str(value or '').casefold().replace('.', ' ').split())
+    import customer_accounts
+    return customer_accounts.company_identity_key(value)
 
 
 def names_match(left, right):
-    a = _normalize_name(left)
-    b = _normalize_name(right)
+    import customer_accounts
+    if _normalize_name(left) and _normalize_name(left) == _normalize_name(right):
+        return True
+    a = customer_accounts.company_name_key(left)
+    b = customer_accounts.company_name_key(right)
     if not a or not b:
         return False
     if a == b:
@@ -1225,6 +1229,8 @@ def import_linked_history():
     if not connected():
         raise QuickBooksError('QuickBooks is not connected.')
     drop_wrong_canada_open_windows_link(announce=True)
+    from app import reconcile_duplicate_customers
+    reconcile_duplicate_customers()
     realm = _active_realm()
     seen = []
     for row in load_links():
@@ -1274,6 +1280,8 @@ def import_open_invoices_for_customer(customer_id, issuer=None):
     company the customer is linked on. A blank or stale realm is repaired only after
     the QuickBooks customer is confirmed on that company.
     """
+    from app import reconcile_duplicate_customers
+    reconcile_duplicate_customers()
     customer_id = str(customer_id or '').strip()
     issuer = str(issuer or '').strip().lower()
     if issuer not in {'us', 'ca'}:
@@ -1347,6 +1355,8 @@ def import_open_invoices(customer_id=None):
     if not connected():
         raise QuickBooksError('QuickBooks is not connected.')
     drop_wrong_canada_open_windows_link(announce=True)
+    from app import reconcile_duplicate_customers
+    reconcile_duplicate_customers()
     realm = _active_realm()
     wanted = str(customer_id or '').strip()
     targets = []
@@ -1369,11 +1379,14 @@ def import_open_invoices(customer_id=None):
         if erp_id not in targets:
             targets.append(erp_id)
     created = skipped = refreshed = 0
+    diagnostics = []
     for erp_id in targets:
         counts = _import_open_invoices(erp_id)
         created += counts['invoices']
         skipped += counts['skipped']
         refreshed += counts['refreshed']
+        if counts.get('diagnostic'):
+            diagnostics.append(counts['diagnostic'])
     if wanted and not targets:
         customer = load_customers().get(wanted) or {'name': wanted}
         link = find_link('customer', erp_id=wanted)
@@ -1388,6 +1401,8 @@ def import_open_invoices(customer_id=None):
             f'Updated {refreshed} existing balance{"s" if refreshed != 1 else ""}. '
             f'Skipped {skipped} that were already in the ERP. Nothing was sent to QuickBooks.'
         )
+        if diagnostics:
+            message = message + ' ' + ' '.join(diagnostics)
     log('info', message)
     return {
         'customers': len(targets),
@@ -1399,17 +1414,198 @@ def import_open_invoices(customer_id=None):
 
 
 def _is_open_windows(customer):
-    name = str((customer or {}).get('name') or '').strip().casefold()
-    return (customer or {}).get('id') == 'open-windows' or name in {'open windows', 'open windows inc'}
+    name = _normalize_name((customer or {}).get('name'))
+    return (customer or {}).get('id') == 'open-windows' or name == 'open windows'
+
+
+def _list_qbo_customers():
+    """Every customer on this QuickBooks company, including jobs. Read-only."""
+    try:
+        rows = query_all('select * from Customer where Active IN (true, false)')
+    except QuickBooksError:
+        rows = []
+    if not rows:
+        try:
+            rows = query_all('select * from Customer')
+        except QuickBooksError:
+            rows = []
+    return [row for row in rows if isinstance(row, dict) and str(row.get('Id') or '').isdigit()]
+
+
+def _customer_family_ids(root_id, customers):
+    """The linked customer and every sub-customer, job, or project under it."""
+    root_id = str(root_id or '')
+    children = {}
+    for row in customers or []:
+        parent = str((row.get('ParentRef') or {}).get('value') or '')
+        child = str(row.get('Id') or '')
+        if parent and child:
+            children.setdefault(parent, []).append(child)
+    found = []
+    stack = [root_id] if root_id else []
+    seen = set()
+    while stack:
+        current = stack.pop()
+        if not current or current in seen:
+            continue
+        seen.add(current)
+        found.append(current)
+        stack.extend(children.get(current, []))
+    return found
+
+
+def _qbo_customer_claimed_by_other(qbo_id, customer_id):
+    link = find_link('customer', qbo_id=qbo_id)
+    return bool(link and str(link.get('erp_id') or '') != str(customer_id))
+
+
+def _qbo_names_for(row):
+    names = []
+    for key in ('DisplayName', 'CompanyName', 'FullyQualifiedName'):
+        value = str((row or {}).get(key) or '').strip()
+        if value and value not in names:
+            names.append(value)
+    fqn = str((row or {}).get('FullyQualifiedName') or '')
+    if ':' in fqn:
+        parent = fqn.split(':', 1)[0].strip()
+        if parent and parent not in names:
+            names.append(parent)
+    return names
+
+
+def _import_qbo_targets(customer_id, linked_id):
+    """QuickBooks customers whose invoices belong on this ERP company.
+
+    Includes the linked customer, its jobs, and another QuickBooks customer
+    with the same company name when that record is not linked to someone else.
+    """
+    customer = load_customers().get(customer_id) or {}
+    remote_rows = _list_qbo_customers()
+    by_id = {str(row.get('Id')): row for row in remote_rows}
+    roots = []
+    if str(linked_id or '').isdigit():
+        roots.append(str(linked_id))
+    erp_name = customer.get('name') or ''
+    for row in remote_rows:
+        qbo_id = str(row.get('Id') or '')
+        if qbo_id in roots or _qbo_customer_claimed_by_other(qbo_id, customer_id):
+            continue
+        if any(names_match(name, erp_name) for name in _qbo_names_for(row)):
+            roots.append(qbo_id)
+    ids = []
+    for root in roots:
+        for qbo_id in _customer_family_ids(root, remote_rows):
+            if qbo_id not in ids and not _qbo_customer_claimed_by_other(qbo_id, customer_id):
+                ids.append(qbo_id)
+    if str(linked_id or '').isdigit() and str(linked_id) not in ids:
+        ids.insert(0, str(linked_id))
+    labels = []
+    for qbo_id in ids:
+        row = by_id.get(qbo_id) or {}
+        labels.append({
+            'qbo_id': qbo_id,
+            'name': customer_label(row) or qbo_id,
+            'job': bool(row.get('Job') or (row.get('ParentRef') or {}).get('value')),
+        })
+    return ids, labels, remote_rows
+
+
+def _invoices_for_qbo_ids(qbo_ids):
+    return _documents_for_qbo_ids('Invoice', qbo_ids)
+
+
+def _documents_for_qbo_ids(entity, qbo_ids):
+    rows = []
+    seen = set()
+    for qbo_id in qbo_ids:
+        if not str(qbo_id).isdigit():
+            continue
+        for row in query_all(f"select * from {entity} where CustomerRef = '{qbo_id}'"):
+            marker = str(row.get('Id') or '')
+            if marker and marker in seen:
+                continue
+            if marker:
+                seen.add(marker)
+            rows.append(row)
+    return rows
+
+
+def _erp_link_for_qbo_customer(qbo_id):
+    """Find the ERP link for a QuickBooks customer, including a job billed under its parent."""
+    current = str(qbo_id or '')
+    seen = set()
+    remote = None
+    while current and current not in seen:
+        seen.add(current)
+        link = find_link('customer', qbo_id=current)
+        if link:
+            return link
+        try:
+            remote = _customer_record(current)
+        except QuickBooksError:
+            remote = None
+            break
+        current = str((remote.get('ParentRef') or {}).get('value') or '')
+    if not remote:
+        try:
+            remote = _customer_record(qbo_id)
+        except QuickBooksError:
+            return None
+    customers = load_customers()
+    matched = []
+    for customer_id, customer in customers.items():
+        if any(names_match(name, customer.get('name') or '') for name in _qbo_names_for(remote)):
+            matched.append(customer_id)
+    if len(matched) != 1:
+        return None
+    return find_link('customer', erp_id=matched[0])
+
+
+def _open_import_diagnostic(customer_id, linked_id, labels, invoices):
+    company = connection_label(_connection_key())
+    linked = next((row for row in labels if row.get('qbo_id') == str(linked_id)), None)
+    linked_name = (linked or {}).get('name') or linked_id
+    jobs = sum(1 for row in labels if row.get('job'))
+    open_count = 0
+    paid_count = 0
+    for row in invoices:
+        balance = money(row.get('Balance') if row.get('Balance') is not None else row.get('TotalAmt'))
+        if balance > 0.009:
+            open_count += 1
+        else:
+            paid_count += 1
+    checked = ', '.join(
+        f"{row.get('name')} (id {row.get('qbo_id')})" for row in labels
+    ) or f'id {linked_id}'
+    others = [row for row in labels if row.get('qbo_id') != str(linked_id)]
+    extra = ''
+    if others:
+        extra = ' Also checked ' + ', '.join(
+            f"{row.get('name')} (id {row.get('qbo_id')})" for row in others
+        ) + '.'
+    return (
+        f'{company} queried QuickBooks customer {linked_name} (id {linked_id}). '
+        f'Checked {checked}: {jobs} sub-customer/project'
+        f'{"s" if jobs != 1 else ""}, {len(invoices)} invoice'
+        f'{"s" if len(invoices) != 1 else ""}, {open_count} open, {paid_count} paid.'
+        f'{extra}'
+    )
 
 
 def _import_open_invoices(customer_id):
     link = find_link('customer', erp_id=customer_id)
     qbo_id = str((link or {}).get('qbo_id') or '')
     if not qbo_id.isdigit():
-        return {'invoices': 0, 'skipped': 0, 'refreshed': 0}
-    _customer_record(qbo_id)
-    rows = query_all(f"select * from Invoice where CustomerRef = '{qbo_id}'")
+        return {'invoices': 0, 'skipped': 0, 'refreshed': 0, 'diagnostic': ''}
+    remote = _customer_record(qbo_id)
+    ids, labels, _customers = _import_qbo_targets(customer_id, qbo_id)
+    if not any(row.get('qbo_id') == qbo_id for row in labels):
+        labels.insert(0, {
+            'qbo_id': qbo_id,
+            'name': customer_label(remote) or qbo_id,
+            'job': bool(remote.get('Job') or (remote.get('ParentRef') or {}).get('value')),
+        })
+    rows = _invoices_for_qbo_ids(ids)
     counts = {'invoices': 0, 'skipped': 0, 'refreshed': 0}
     for row in rows:
         outcome = _import_one_open_invoice(row, customer_id)
@@ -1419,6 +1615,9 @@ def _import_open_invoices(customer_id):
             counts['skipped'] += 1
         elif outcome == 'refreshed':
             counts['refreshed'] += 1
+    diagnostic = _open_import_diagnostic(customer_id, qbo_id, labels, rows)
+    log('info', diagnostic)
+    counts['diagnostic'] = diagnostic
     return counts
 
 
@@ -1629,9 +1828,10 @@ def sweep_company_activity():
         qbo_id = str(row.get('qbo_id') or '')
         if not qbo_id.isdigit() or str(row.get('erp_id') or '') not in load_customers():
             continue
-        invoices = query_all(f"select * from Invoice where CustomerRef = '{qbo_id}'")
-        credits = query_all(f"select * from CreditMemo where CustomerRef = '{qbo_id}'")
-        payments = query_all(f"select * from Payment where CustomerRef = '{qbo_id}'")
+        ids, _labels, _customers = _import_qbo_targets(row.get('erp_id'), qbo_id)
+        invoices = _invoices_for_qbo_ids(ids)
+        credits = _documents_for_qbo_ids('CreditMemo', ids)
+        payments = _documents_for_qbo_ids('Payment', ids)
         for remote in invoices:
             _ingest_invoice(remote)
         for remote in credits:
@@ -1828,10 +2028,7 @@ def _customer_record(qbo_id):
     headers, token_realm = _auth_headers()
     if str(token_realm) != realm:
         raise QuickBooksError(f'QuickBooks token realm {token_realm} does not match realm {realm}.')
-    statement = (
-        'select Id, SyncToken, DisplayName, CompanyName, FullyQualifiedName '
-        f"from Customer where Id = '{qbo_id}'"
-    )
+    statement = f"select * from Customer where Id = '{qbo_id}'"
     url = api_host() + f'/v3/company/{realm}/query?' + urllib.parse.urlencode({
         'query': statement,
         'minorversion': MINOR_VERSION,
@@ -1860,9 +2057,10 @@ def _import_customer_activity(customer_id):
     qbo_id = link['qbo_id']
     if not str(qbo_id).isdigit():
         return {'invoices': 0, 'credits': 0, 'payments': 0}
-    invoices = query_all(f"select * from Invoice where CustomerRef = '{qbo_id}'")
-    credits = query_all(f"select * from CreditMemo where CustomerRef = '{qbo_id}'")
-    payments = query_all(f"select * from Payment where CustomerRef = '{qbo_id}'")
+    ids, _labels, _customers = _import_qbo_targets(customer_id, qbo_id)
+    invoices = _invoices_for_qbo_ids(ids)
+    credits = _documents_for_qbo_ids('CreditMemo', ids)
+    payments = _documents_for_qbo_ids('Payment', ids)
     counts = {'invoices': 0, 'credits': 0, 'payments': 0}
     for row in invoices:
         if _ingest_invoice(row) is True:
@@ -2027,9 +2225,12 @@ def drain_pending(customer_qbo_id=None):
         if (item.get('connection') or 'us') != _connection_key():
             kept.append(item)
             continue
-        if customer_qbo_id and str(item.get('customer_qbo_id') or '') != str(customer_qbo_id):
-            kept.append(item)
-            continue
+        pending_customer = str(item.get('customer_qbo_id') or '')
+        if customer_qbo_id and pending_customer != str(customer_qbo_id):
+            family = set(_customer_family_ids(customer_qbo_id, _list_qbo_customers()))
+            if pending_customer not in family:
+                kept.append(item)
+                continue
         row = item.get('payload') or {}
         kind = item.get('kind')
         if kind == 'invoice':
@@ -2123,7 +2324,7 @@ def _ingest_invoice(row):
         _void_from_qbo('Invoice', row.get('Id'))
         return True
     customer_qbo = str((row.get('CustomerRef') or {}).get('value') or '')
-    customer = find_link('customer', qbo_id=customer_qbo)
+    customer = _erp_link_for_qbo_customer(customer_qbo)
     if not customer:
         queue_pending('invoice', row)
         return 'pending'
@@ -2194,7 +2395,7 @@ def _ingest_credit(row):
         _void_from_qbo('CreditMemo', row.get('Id'))
         return True
     customer_qbo = str((row.get('CustomerRef') or {}).get('value') or '')
-    customer = find_link('customer', qbo_id=customer_qbo)
+    customer = _erp_link_for_qbo_customer(customer_qbo)
     if not customer:
         queue_pending('credit', row)
         return 'pending'
@@ -2273,7 +2474,7 @@ def _ingest_payment(row):
         _void_from_qbo('Payment', row.get('Id'))
         return True
     customer_qbo = str((row.get('CustomerRef') or {}).get('value') or '')
-    customer = find_link('customer', qbo_id=customer_qbo)
+    customer = _erp_link_for_qbo_customer(customer_qbo)
     if not customer:
         queue_pending('payment', row)
         return 'pending'
@@ -3768,6 +3969,39 @@ def _ingest_customer_change(row):
             qbo_currency=(row.get('CurrencyRef') or {}).get('value'),
         )
         log('info', f"Linked {display} from QuickBooks to the Canada books customer.")
+        drain_pending(row.get('Id'))
+        return
+    if row.get('Job') or (row.get('ParentRef') or {}).get('value'):
+        log(
+            'info',
+            f"QuickBooks job {display} (id {row.get('Id')}) stays under its parent customer. "
+            'No separate ERP company was created.',
+        )
+        parent_id = str((row.get('ParentRef') or {}).get('value') or '')
+        if parent_id:
+            drain_pending(parent_id)
+        return
+    matched_id, _reason = suggest_match(row, customers)
+    if matched_id and matched_id in customers:
+        existing = find_link('customer', erp_id=matched_id)
+        if existing and str(existing.get('qbo_id') or '') != str(row.get('Id') or ''):
+            log(
+                'info',
+                f"{display} (id {row.get('Id')}) matches {customers[matched_id].get('name') or matched_id}, "
+                f"which is already linked to QuickBooks id {existing.get('qbo_id')}. "
+                'Open invoices for both QuickBooks customers are imported onto that ERP company.',
+            )
+            drain_pending(existing.get('qbo_id'))
+            drain_pending(row.get('Id'))
+            return
+        customers[matched_id]['qbo_id'] = str(row.get('Id'))
+        save_customers(customers)
+        upsert_link(
+            'customer', matched_id, row.get('Id'), row.get('SyncToken'), 'qbo',
+            realm_id=str(load_tokens().get('realm_id') or '') or None,
+            qbo_currency=(row.get('CurrencyRef') or {}).get('value'),
+        )
+        log('info', f"Linked {display} from QuickBooks to {customers[matched_id].get('name') or matched_id}.")
         drain_pending(row.get('Id'))
         return
     customer_id = new_customer_id(display, customers)
