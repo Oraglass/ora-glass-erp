@@ -9,6 +9,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#f5f5f5}
 .container{max-width:1100px;margin:20px auto;padding:0 20px}
 .card{background:white;border-radius:8px;padding:20px;margin-bottom:16px}
 .filters,.row{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:12px 0}
+.filters label,.row label{font-size:12px;color:#666;display:flex;flex-direction:column;gap:4px}
 .filters select,.filters input,.row input,.row select,textarea{padding:8px;border:1px solid #ddd;border-radius:4px;font-size:13px}
 #inv-order,#cn-order{min-width:min(100%,420px);max-width:100%}
 #inv-order-search{min-width:180px}
@@ -60,12 +61,16 @@ h2,h3{color:#333}
 <h2>Invoices</h2>
 {% if note %}<p class="note">{{ note }}</p>{% endif %}
 <div class="filters">
+<label>Issued by
 <select id="filter-issuer" aria-label="Issued by">
 <option value="">All issuers</option>
 <option value="us">Ora Glass Inc · USD</option>
 <option value="ca">Ora Glass (Canada) Inc · CAD</option>
 </select>
-{% if staff_view %}<select id="filter-invoice-customer"><option value="">All customers</option></select>{% endif %}
+</label>
+{% if staff_view %}<label>Customer
+<select id="filter-invoice-customer" aria-label="Customer"><option value="">All customers</option></select>
+</label>{% endif %}
 <input type="date" id="filter-invoice-from" aria-label="From date">
 <input type="date" id="filter-invoice-to" aria-label="To date">
 <select id="filter-invoice-status" aria-label="Invoice status">
@@ -140,12 +145,16 @@ h2,h3{color:#333}
 {% if can_record %}
 <form id="payment-form" novalidate>
 <div class="row">
+<label>Issued by
 <select id="pay-issuer" aria-label="Issued by">
 <option value="">All issuers</option>
 <option value="us">Ora Glass Inc · USD</option>
 <option value="ca">Ora Glass (Canada) Inc · CAD</option>
 </select>
+</label>
+<label>Customer
 <select id="pay-customer" required aria-label="Customer"></select>
+</label>
 <input type="date" id="pay-date" required aria-label="Payment date">
 <input type="number" id="pay-amount" min="0.01" step="0.01" placeholder="Amount" required aria-label="Amount">
 <p class="note" id="selected-open" hidden>
@@ -282,23 +291,28 @@ function rememberFilters() {
   history.replaceState({}, '', location.pathname + (next ? '?' + next : ''));
   document.querySelectorAll('.fin-tabs a').forEach(link => { link.search = next ? '?' + next : ''; });
 }
-function customersForIssuer(issuer) {
-  if (!issuer) return customerRows;
-  return customerRows.filter(row => (row.accounts || []).indexOf(issuer) >= 0);
+function customerOptionHtml(rows) {
+  const regular = rows.filter(row => !row.intercompany);
+  const intercompany = rows.filter(row => row.intercompany);
+  let html = regular.map(row => '<option value="' + esc(row.id) + '">' + esc(row.name) + '</option>').join('');
+  if (intercompany.length) {
+    html += '<optgroup label="Intercompany">' + intercompany.map(row => '<option value="' + esc(row.id) + '">' + esc(row.name) + '</option>').join('') + '</optgroup>';
+  }
+  return html;
 }
 function fillCustomerSelects() {
   const issuer = selectedIssuer();
-  const rows = customersForIssuer(issuer);
+  const rows = customerRows;
   const filter = document.getElementById('filter-invoice-customer');
   const pay = document.getElementById('pay-customer');
   const previousFilter = filter ? filter.value : '';
   const previousPay = pay ? pay.value : '';
   if (filter) {
-    filter.innerHTML = '<option value="">All customers</option>' + rows.map(row => '<option value="' + esc(row.id) + '">' + esc(row.name) + '</option>').join('');
+    filter.innerHTML = '<option value="">All customers</option>' + customerOptionHtml(rows);
     if (rows.some(row => row.id === previousFilter)) filter.value = previousFilter;
   }
   if (pay) {
-    pay.innerHTML = '<option value="">Choose a customer</option>' + rows.map(row => '<option value="' + esc(row.id) + '">' + esc(row.name) + '</option>').join('');
+    pay.innerHTML = '<option value="">Choose a customer</option>' + customerOptionHtml(rows);
     if (rows.some(row => row.id === previousPay)) pay.value = previousPay;
   }
   const currency = document.getElementById('pay-currency');
@@ -821,7 +835,7 @@ async function loadOrders() {
   document.getElementById('cn-invoice').innerHTML = '<option value="">No invoice</option>' + rows.filter(row => !row.voided).map(row => '<option value="' + esc(row.id) + '" data-customer="' + esc(row.customer_id) + '">' + esc(row.number) + ' ' + esc(row.company) + '</option>').join('');
   const customers = await fetch('/api/order-customers');
   const people = customers.ok ? await customers.json() : [];
-  const customerOptions = people.map(row => '<option value="' + esc(row.id) + '">' + esc(row.name) + '</option>').join('');
+  const customerOptions = customerOptionHtml(people.filter(row => !row.intercompany));
   document.getElementById('inv-customer').innerHTML = customerOptions;
   document.getElementById('cn-customer').innerHTML = customerOptions;
 }

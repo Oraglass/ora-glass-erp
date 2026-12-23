@@ -334,7 +334,7 @@ function fillCustomerFilter(rows) {
   const current = select.value;
   const seen = new Map();
   rows.forEach(row => {
-    if (!row || !row.id || seen.has(row.id)) return;
+    if (!row || !row.id || row.intercompany || seen.has(row.id)) return;
     const label = row.name;
     seen.set(row.id, label);
   });
@@ -417,7 +417,7 @@ async function openOrderDialog(quoteId) {
   const res = await fetch('/api/order-customers');
   const customers = res.ok ? await res.json() : [];
   const select = document.getElementById('order-customer');
-  const options = ['<option value="">Choose a customer</option>'].concat(customers.map(row => {
+  const options = ['<option value="">Choose a customer</option>'].concat(customers.filter(row => !row.intercompany).map(row => {
     const label = row.name;
     return '<option value="' + esc(row.id) + '" data-kind="' + esc(row.kind) + '" data-tier="' + esc(row.tier || '') + '" data-province="' + esc(row.province || '') + '" data-currency="' + esc(row.currency || '') + '">' + esc(label) + '</option>';
   })).concat(['<option value="__new__">New customer...</option>']);

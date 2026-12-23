@@ -24,6 +24,8 @@ td{padding:10px;border-bottom:1px solid #eee}
 h2,h3{color:#333}
 a{color:#9f1830}
 .fin-tabs a.active{color:#333}
+.pickers{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:12px 0}
+.pickers label{min-width:220px}
 </style>
 </head>
 <body>
@@ -36,12 +38,18 @@ a{color:#9f1830}
 {% if note %}<p class="note">{{ note }}</p>{% endif %}
 {% if staff_view %}
 <p class="note">Choose a customer to see their credit, payments, invoices, and orders. Record a payment on the Record payment tab.</p>
+<div class="pickers">
+<label>Issued by
 <select id="fin-issuer" aria-label="Issued by">
 <option value="">All issuers</option>
 <option value="us">Ora Glass Inc · USD</option>
 <option value="ca">Ora Glass (Canada) Inc · CAD</option>
 </select>
+</label>
+<label>Customer
 <select id="fin-customer" aria-label="Customer"><option value="">Choose a customer</option></select>
+</label>
+</div>
 <p class="note" id="fin-empty">Choose a customer to see their overview.</p>
 {% else %}
 <p class="note" id="fin-company">{{ customer_name }}</p>
@@ -238,13 +246,20 @@ if (importButton) {
   });
 }
 let overviewCustomers = [];
+function customerOptionHtml(rows) {
+  const regular = rows.filter(row => !row.intercompany);
+  const intercompany = rows.filter(row => row.intercompany);
+  let html = regular.map(row => '<option value="' + esc(row.id) + '">' + esc(row.name) + '</option>').join('');
+  if (intercompany.length) {
+    html += '<optgroup label="Intercompany">' + intercompany.map(row => '<option value="' + esc(row.id) + '">' + esc(row.name) + '</option>').join('') + '</optgroup>';
+  }
+  return html;
+}
 function fillOverviewCustomers() {
-  const issuer = document.getElementById('fin-issuer').value;
-  const rows = issuer ? overviewCustomers.filter(row => (row.accounts || []).indexOf(issuer) >= 0) : overviewCustomers;
   const select = document.getElementById('fin-customer');
   const previous = select.value;
-  select.innerHTML = '<option value="">Choose a customer</option>' + rows.map(row => '<option value="' + esc(row.id) + '">' + esc(row.name) + '</option>').join('');
-  if (rows.some(row => row.id === previous)) select.value = previous;
+  select.innerHTML = '<option value="">Choose a customer</option>' + customerOptionHtml(overviewCustomers);
+  if (overviewCustomers.some(row => row.id === previous)) select.value = previous;
 }
 async function start() {
   const params = new URLSearchParams(location.search);
