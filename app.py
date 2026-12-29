@@ -2083,7 +2083,7 @@ def quote_template_context(user):
     locked = len(choices) <= 1
     locked_id = choices[0][0] if locked and choices else effective
     glass, spacers, sealants = _live_materials()
-    from quoting import temper_switch_map
+    from quoting import temper_flags_map, temper_switch_map
     import quickbooks
     with quickbooks.connection_scope('ca'):
         tax_settings = quickbooks.load_settings()
@@ -2141,6 +2141,7 @@ def quote_template_context(user):
             and not __import__('customer_accounts').is_issuing_company_customer(customer_id, customer)
         ] if user.get('role') != 'customer' else [],
         'temper_switch': temper_switch_map(glass),
+        'temper_flags': temper_flags_map(glass),
         'import_glass': [item.get('name') for item in glass],
         'import_spacers': [item.get('name') for item in spacers],
         'import_sealants': [item.get('name') for item in sealants],
