@@ -369,26 +369,81 @@ def reprice_size_line(spec, pcs, tier, currency, pricing, tiers, fx_rate=None, *
     }
 
 
-def default_temper(name):
-    """The temper the quote form selects when this glass is chosen.
+def _live_glass_rows():
+    """Priced catalog glass, including temperable and annealed flags."""
+    try:
+        import pricing_catalog
+        glass, _spacers, _sealants = pricing_catalog.material_lists()
+        return glass
+    except Exception:
+        logger.exception('Could not load catalog glass flags for temper defaults')
+        return []
 
-    The form in templates/quotes.html (updateTemper) offers Tempered as the
-    selected value only when the glass can be tempered and cannot be annealed.
-    A name containing " vt" (Solarban60 VT) or "q-" (LoE Q) cannot be annealed,
-    so it defaults to Tempered. Clear, SolarCoat, bronze, sandblast, and II EZP
-    can be annealed, so they stay Annealed. The import used to ignore this and
-    leave every lite Annealed unless the PDF contained the word Tempered.
-    """
+
+def heuristic_temper_flags(name):
+    """Last-resort Annealed/Tempered guess when a name is missing from the catalog."""
     text = str(name or '').strip().lower()
     if not text or text == 'n/a':
-        return 'n/a'
+        return False, False
     is_q = 'q-' in text
     is_vt = ' vt' in text
     is_ht = bool(re.search(r'\bht\b', text))
     can_temper = is_q or is_vt or is_ht or any(
         token in text for token in ('clear', 'solarcoat', 'bronze', 'ezp', 'sandblast')
     )
-    can_anneal = not is_q and not is_vt and not is_ht and 'i89' not in text
+    can_anneal = not is_q and not is_vt and not is_ht
+    return can_temper, can_anneal
+
+
+def catalog_temper_flags(name, rows=None):
+    """Catalog (temperable, annealed) flags for a glass name, or None if unknown."""
+    text = str(name or '').strip()
+    if not text or text.lower() == 'n/a':
+        return None
+    lookup = rows if rows is not None else _live_glass_rows()
+    item = _find_named(lookup, text)
+    if not item:
+        return None
+    if 'temperable' not in item and 'annealed' not in item:
+        return None
+    return bool(item.get('temperable', True)), bool(item.get('annealed', True))
+
+
+def temper_flags(name, rows=None):
+    """Whether this glass may be tempered and annealed. Catalog flags win."""
+    found = catalog_temper_flags(name, rows)
+    if found is not None:
+        return found
+    return heuristic_temper_flags(name)
+
+
+def temper_flags_map(rows):
+    """Each glass name maps to the catalog temperable and annealed flags."""
+    result = {}
+    for item in rows or []:
+        name = item.get('name')
+        if not name:
+            continue
+        result[name] = {
+            'temperable': bool(item.get('temperable', True)),
+            'annealed': bool(item.get('annealed', True)),
+        }
+    return result
+
+
+def default_temper(name, rows=None):
+    """The temper the quote form selects when this glass is chosen.
+
+    Catalog temperable/annealed flags decide the default. Tempered is selected
+    only when the glass can be tempered and cannot be annealed, such as
+    Solarban60 VT, LoE Q, or ClimaGuard HT. Glass that allows both, including
+    LoE i89, stays Annealed until the user chooses Tempered. A name missing
+    from the catalog falls back to the old name heuristic.
+    """
+    text = str(name or '').strip().lower()
+    if not text or text == 'n/a':
+        return 'n/a'
+    can_temper, can_anneal = temper_flags(name, rows)
     if can_temper and not can_anneal:
         return 'yes'
     return 'n/a'

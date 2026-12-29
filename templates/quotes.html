@@ -220,6 +220,7 @@ const sealantOptions=[];document.querySelectorAll('#sealant1 option').forEach(o=
 function showSize(glassId,sizeId){const el=document.getElementById(glassId);const sizeEl=document.getElementById(sizeId);const sel=el.options[el.selectedIndex];sizeEl.textContent=sel&&sel.dataset.size?'('+sel.dataset.size+')':''}
 function updateSealant(spacerId,sealantId){const spacerVal=document.getElementById(spacerId).value;const sealantEl=document.getElementById(sealantId);const note=document.getElementById(sealantId+'-note');function setNote(text){if(note)note.textContent=text||''}if(!spacerVal||spacerVal==='n/a'){sealantEl.innerHTML='<option value="">n/a</option>';setNote('');return}const match=SEALANT_MATCH[spacerVal]||{selected:null,options:sealantOptions.map(function(s){return s.value}),message:'No matching sealant found. Choose a sealant.'};sealantEl.innerHTML='';if(!match.selected){const placeholder=document.createElement('option');placeholder.value='';placeholder.text='No matching sealant — choose one';placeholder.selected=true;sealantEl.appendChild(placeholder)}(match.options||[]).forEach(function(name){const opt=document.createElement('option');opt.value=name;opt.text=name;if(name===match.selected)opt.selected=true;sealantEl.appendChild(opt)});setNote(match.message)}
 const TEMPER_SWITCH = {{ temper_switch|tojson }};
+const TEMPER_FLAGS = {{ temper_flags|tojson }};
 function twinChoice(name) {
   const row = TEMPER_SWITCH[name];
   if (!row) return null;
@@ -228,6 +229,45 @@ function twinChoice(name) {
   if (!annealed && !tempered) return null;
   if (annealed === name && tempered === name) return null;
   return row;
+}
+function catalogTemperFlags(name) {
+  const flags = TEMPER_FLAGS[name];
+  if (!flags) return null;
+  return { canTemper: !!flags.temperable, canAnneal: !!flags.annealed };
+}
+function heuristicTemperFlags(name) {
+  const text = String(name || '').toLowerCase();
+  const isQ = text.includes('q-');
+  const isVT = text.includes(' vt');
+  const canTemper = isQ || isVT || text.includes('clear') || text.includes('solarcoat') || text.includes('bronze') || text.includes('ezp') || text.includes('sandblast');
+  const canAnneal = !isQ && !isVT;
+  return { canTemper: canTemper, canAnneal: canAnneal };
+}
+function fillTemperChoices(temperEl, canAnneal, canTemper, keep, defaultTemper) {
+  temperEl.innerHTML = '';
+  if (canAnneal) {
+    const opt = document.createElement('option');
+    opt.value = 'n/a';
+    opt.text = 'Annealed';
+    temperEl.appendChild(opt);
+  }
+  if (canTemper) {
+    const opt = document.createElement('option');
+    opt.value = 'yes';
+    opt.text = 'Tempered';
+    temperEl.appendChild(opt);
+  }
+  if (!temperEl.options.length) {
+    const opt = document.createElement('option');
+    opt.value = 'n/a';
+    opt.text = 'Annealed';
+    temperEl.appendChild(opt);
+    return;
+  }
+  if ((keep === 'yes' || keep === 'n/a') && Array.from(temperEl.options).some(opt => opt.value === keep)) temperEl.value = keep;
+  else if (defaultTemper && canTemper && !canAnneal) temperEl.value = 'yes';
+  else if (canAnneal) temperEl.value = 'n/a';
+  else temperEl.value = 'yes';
 }
 function alignSelectPair(glass, temper) {
   if (!glass || !temper) return false;
@@ -300,27 +340,8 @@ function updateTemper(glassId, temperId, keep) {
     else temperEl.value = 'n/a';
     return;
   }
-  const name = selected.value.toLowerCase();
-  const isQ = name.includes('q-');
-  const isVT = name.includes(' vt');
-  const canTemper = isQ || isVT || name.includes('clear') || name.includes('solarcoat') || name.includes('bronze') || name.includes('ezp') || name.includes('sandblast');
-  const canAnneal = !isQ && !isVT && !name.includes('i89');
-  temperEl.innerHTML = '';
-  if (canAnneal) {
-    const opt = document.createElement('option');
-    opt.value = 'n/a';
-    opt.text = 'Annealed';
-    if (!canTemper) opt.selected = true;
-    temperEl.appendChild(opt);
-  }
-  if (canTemper) {
-    const opt = document.createElement('option');
-    opt.value = 'yes';
-    opt.text = 'Tempered';
-    if (!canAnneal) opt.selected = true;
-    temperEl.appendChild(opt);
-  }
-  if ((keep === 'yes' || keep === 'n/a') && Array.from(temperEl.options).some(opt => opt.value === keep)) temperEl.value = keep;
+  const flags = catalogTemperFlags(selected.value) || heuristicTemperFlags(selected.value);
+  fillTemperChoices(temperEl, flags.canAnneal, flags.canTemper, keep, true);
 }
 function refreshQuoteLite(glassId, temperId, sizeId) {
   const temper = document.getElementById(temperId);
