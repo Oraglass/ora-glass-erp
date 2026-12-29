@@ -1371,8 +1371,14 @@ def test_driver_typed_confirm_picks_up_packed_and_customer_racks(client):
 
 
 def test_logged_typed_scans_are_rebuilt_as_pickup_then_delivery(client):
-    from datetime import date
+    from datetime import date, timedelta
     import racks
+    today = date.today()
+    packed_on = today - timedelta(days=17)
+    scanned_on = today - timedelta(days=11)
+    stay_days = (today - scanned_on).days
+    packed_day = packed_on.isoformat()
+    scanned_day = scanned_on.isoformat()
     _users()
     customers = load_customers()
     customers['highq'] = {
@@ -1387,7 +1393,7 @@ def test_logged_typed_scans_are_rebuilt_as_pickup_then_delivery(client):
         'company': 'HighQ Developments Inc',
         'project': 'Tower',
         'status': 'made',
-        'date': '2026-11-24',
+        'date': packed_day,
         'legacy': True,
         'currency': 'usd',
         'items': [],
@@ -1410,7 +1416,7 @@ def test_logged_typed_scans_are_rebuilt_as_pickup_then_delivery(client):
             'packing_number': 'XF261123001',
             'history': [
                 {
-                    'at': '2026-11-24T16:23:00+00:00', 'action': 'packed',
+                    'at': f'{packed_day}T16:23:00+00:00', 'action': 'packed',
                     'user': 'adrian@oraglass.us', 'user_name': 'Adrian', 'user_role': 'admin',
                     'note': 'Packed on XF261123001.', 'packing_number': 'XF261123001',
                     'customer_id': 'highq', 'customer_name': 'HighQ Developments Inc',
@@ -1418,14 +1424,14 @@ def test_logged_typed_scans_are_rebuilt_as_pickup_then_delivery(client):
                     'location_before': '', 'location_after': 'Ora Glass', 'order_id': 9,
                 },
                 {
-                    'at': '2026-11-30T19:04:00+00:00', 'action': 'scanned', 'scan_method': 'typed',
+                    'at': f'{scanned_day}T19:04:00+00:00', 'action': 'scanned', 'scan_method': 'typed',
                     'user': 'johnny@oraglass.us', 'user_name': 'Johnny', 'user_role': 'driver',
                     'note': 'Scanned by typed.', 'packing_number': 'XF261123001',
                     'customer_id': 'highq', 'customer_name': 'HighQ Developments Inc',
                     'location_before': 'Ora Glass', 'location_after': 'Ora Glass', 'order_id': 9,
                 },
                 {
-                    'at': '2026-11-30T19:24:00+00:00', 'action': 'scanned', 'scan_method': 'typed',
+                    'at': f'{scanned_day}T19:24:00+00:00', 'action': 'scanned', 'scan_method': 'typed',
                     'user': 'johnny@oraglass.us', 'user_name': 'Johnny', 'user_role': 'driver',
                     'note': 'Scanned by typed.', 'packing_number': 'XF261123001',
                     'customer_id': 'highq', 'customer_name': 'HighQ Developments Inc',
@@ -1445,15 +1451,15 @@ def test_logged_typed_scans_are_rebuilt_as_pickup_then_delivery(client):
     row = load_racks()['1054']
     assert row['status'] == 'at_customer'
     assert row['customer_name'] == 'HighQ Developments Inc'
-    assert row['since'] == '2026-11-30'
+    assert row['since'] == scanned_day
     notes = [item.get('note') or '' for item in row['history']]
     assert any(note.startswith('Delivered') for note in notes)
-    stats = racks.lifetime_stats(row, date(2026, 12, 11))
+    stats = racks.lifetime_stats(row, today)
     assert stats['trips'] == 1
     assert stats['trip_open'] is True
     assert stats['current_location'] == 'HighQ Developments Inc'
-    assert stats['current_days'] == 11
-    assert stats['total_days'] == 11
+    assert stats['current_days'] == stay_days
+    assert stats['total_days'] == stay_days
     listed = next(item for item in client.get('/api/racks').get_json() if item['number'] == '1054')
     assert listed['status'] == 'at_customer'
     assert listed['status_label'] == 'At customer'
@@ -1467,14 +1473,14 @@ def test_logged_typed_scans_are_rebuilt_as_pickup_then_delivery(client):
     shipment = order['shipments'][0]
     assert shipment['rack'] == '1054'
     assert shipment['status'] == 'delivered'
-    assert shipment['delivered_on'] == '2026-11-30'
-    assert shipment['date'] == '2026-11-30'
+    assert shipment['delivered_on'] == scanned_day
+    assert shipment['date'] == scanned_day
     assert shipment['source'] == 'driver_scan'
     again = client.get('/racks/1054')
     assert again.status_code == 200
     history = load_racks()['1054']['history']
     assert any(item.get('action') == 'delivered' for item in history)
-    assert racks.lifetime_stats(load_racks()['1054'], date(2026, 12, 11))['trips'] == 1
+    assert racks.lifetime_stats(load_racks()['1054'], today)['trips'] == 1
     assert len(load_orders()[0]['shipments']) == 1
 
 
